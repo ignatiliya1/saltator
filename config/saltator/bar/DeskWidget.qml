@@ -17,6 +17,9 @@ Item {
     readonly property int h: inst.h ? Math.max(inst.h, Theme.deskInfo(key).minH ?? 0) : (Theme.deskInfo(key).h ?? 0)
     // bare clocks: only the time itself
     readonly property bool bare: inst.bare ?? false
+    // another look for the card, drawn by its Look*.qml (weather draws its own, it owns the forecast)
+    readonly property string look: inst.look ?? ""
+    readonly property bool lookKind: !!look && ["clock", "calendar", "stats", "media", "cava", "batteries", "countdown", "discord"].includes(key)
     // cards with nothing to show (no player, no lyrics) hide; the editor keeps a placeholder
     readonly property bool shown: !!loader.item && loader.item.shown
 
@@ -27,6 +30,9 @@ Item {
     transformOrigin: Item.TopLeft
     // "opacity" in the editor fades only the card's background; text, meters and bars stay solid (the disc fades as a whole)
     readonly property real bg: inst.opacity ?? 1
+
+    // a visualizer without a frame has no background to fade: the slider fades the drawing
+    readonly property real cavaInk: frame ? 1 : Math.max(0.05, bg)
 
     // turned / tilted (editor): only the drawing moves, the card's own box stays straight
     readonly property var hom: Warp.active(inst) ? Warp.hom(width, height, inst) : null
@@ -43,9 +49,16 @@ Item {
                 return m ? Qt.matrix4x4(m[0], m[1], 0, m[2], m[3], m[4], 0, m[5], 0, 0, 1, 0, m[6], m[7], 0, 1) : Qt.matrix4x4();
             }
         }
-        sourceComponent: ({ clock: cClock, calendar: cCalendar, stats: cStats, batteries: cBatteries, discord: cDiscord, media: cMedia, lyrics: cLyrics, cava: cCava, text: cText, activity: cActivity, guestbook: cGuestbook, weather: cWeather,
+        sourceComponent: dw.lookKind ? cLook : ({ clock: cClock, calendar: cCalendar, stats: cStats, batteries: cBatteries, discord: cDiscord, media: cMedia, lyrics: cLyrics, cava: cCava, text: cText, activity: cActivity, guestbook: cGuestbook, weather: cWeather,
             blobclock: cBlobClock, disc: cDisc,
             photo: cPhoto, note: cNote, countdown: cCountdown, quote: cQuote, pass: cPass, avatar: cAvatar, hint: cHint, date: cDate })[dw.key] ?? null
+    }
+
+    function openDiscord() {
+        // the client the newest one came from, else whichever is open
+        const first = Notifs.dms[0]?.app === "yapfast" ? "yapfast" : "discord|vesktop";
+        Quickshell.execDetached(["sh", "-c", "id=$(umbriel windows --json | jq -r --arg a \"$1\" '[.[] | select((.app_id // \"\") | test(\"discord|vesktop|yapfast\"; \"i\"))] | sort_by(.app_id | test($a; \"i\") | not) | .[0].id // empty'); [ -n \"$id\" ] && umbriel msg window-focus \"$id\"", "sh", first]);
+        Notifs.dms = [];
     }
 
     // erased parts (editor > erase)
@@ -73,37 +86,6 @@ Item {
         }
     }
 
-    // 9x9 pixel weather icons: # = fg (cloud, sun body), b = bright (rays, drops, flakes, bolt)
-    function weatherKind(desc) {
-        const t = String(desc).toLowerCase();
-        return /thunder|storm/.test(t) ? "thunder" : /snow|sleet|blizzard|ice|freezing/.test(t) ? "snow"
-            : /rain|drizzle|shower/.test(t) ? "rain" : /fog|mist|haze/.test(t) ? "fog"
-            : /partly/.test(t) ? "partly" : /cloud|overcast/.test(t) ? "cloud" : "sun";
-    }
-    component PixelIcon: Grid {
-        property string kind: "sun"
-        property int px: 4
-        readonly property var icons: ({
-            sun: ["....b....", ".b.....b.", "...###...", "..#####..", "b.#####.b", "..#####..", "...###...", ".b.....b.", "....b...."],
-            partly: ["....b..b.", ".....bbb.", "...##bbbb", "..####bb.", ".######b.", "#########", "#########", ".#######.", "........."],
-            cloud: [".........", ".........", "...###...", "..#####..", ".#######.", "#########", "#########", ".#######.", "........."],
-            rain: ["...###...", "..#####..", ".#######.", "#########", ".#######.", ".........", ".b..b..b.", "b..b..b..", "........."],
-            snow: ["...###...", "..#####..", ".#######.", "#########", ".#######.", ".........", "b...b...b", "..b...b..", "b...b...b"],
-            thunder: ["...###...", "..#####..", ".#######.", "#########", ".###b###.", "...bb....", "..bbbb...", "....bb...", "....b...."],
-            fog: [".........", "#######..", ".........", "..#######", ".........", "#######..", ".........", "..#######", "........."],
-        })
-        columns: 9
-        Repeater {
-            model: 81
-            Rectangle {
-                required property int index
-                readonly property string ch: (parent.icons[parent.kind] ?? parent.icons.sun)[Math.floor(index / 9)][index % 9]
-                width: parent.px; height: parent.px
-                color: ch === "#" ? Theme.c.fg : ch === "b" ? Theme.c.bright : "transparent"
-            }
-        }
-    }
-
     // bordered card like the popups, with a spaced heading
     component Card: Rectangle {
         id: card
@@ -113,6 +95,10 @@ Item {
         property bool framed: true
         property bool editing: false
         property real bg: 1
+        // own picture behind the content (editor > picture), dark = how much of the card color lies over it
+        property string pic: ""
+        readonly property int corner: pic ? 0 : Theme.round      // a picture can't be cut round here
+        property real dark: 0.55
         // free height from the editor (0 = as tall as the content); availH = room for the content below the title
         property int boxH: 0
         // frameless cards drop the padding too, so bare content (cava bars) reaches the card's edges
@@ -129,14 +115,29 @@ Item {
         implicitHeight: boxH > 0 ? boxH : inner.implicitHeight + chrome
         color: "transparent"
 
-        Rectangle { anchors.fill: parent; color: Theme.c.outer; opacity: card.framed ? card.bg : 0 }
-        Rectangle { anchors.fill: parent; anchors.margins: 2; color: Theme.c.bg; opacity: card.framed ? card.bg : 0 }
+        Rectangle { anchors.fill: parent; radius: card.corner; color: Theme.c.outer; opacity: card.framed ? card.bg : 0 }
+        Rectangle { anchors.fill: parent; anchors.margins: 2; radius: Math.max(0, card.corner - 2); color: Theme.c.bg; opacity: card.framed ? card.bg : 0 }
+        Image {
+            id: back
+            anchors.fill: parent
+            anchors.margins: 2
+            visible: card.framed && status === Image.Ready
+            opacity: card.bg
+            source: card.framed && card.pic ? "file://" + card.pic.split("/").map(encodeURIComponent).join("/") : ""
+            fillMode: Image.PreserveAspectCrop
+            sourceSize.width: 1000
+            autoTransform: true
+            asynchronous: true
+            mipmap: true
+            Rectangle { anchors.fill: parent; color: Theme.c.bg; opacity: card.dark }
+        }
         Rectangle {
             anchors.fill: parent
             anchors.margins: card.framed ? 2 : 0
             color: "transparent"
+            radius: Math.max(0, card.corner - 2)
             border.width: card.framed ? 2 : 0
-            border.color: area.containsMouse ? Theme.c.bright : Theme.c.fg
+            border.color: area.containsMouse ? Theme.c.bright : Theme.line
 
             // under the content, so day cells etc. can take their own clicks
             MouseArea {
@@ -207,12 +208,48 @@ Item {
         }
     }
 
+    // ---- any card in another look
+    Component {
+        id: cLook
+        Card {
+            id: lk
+            // a call banner is one red box already
+            framed: dw.frame && !(dw.key === "discord" && dw.look === "call")
+            bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
+            boxH: dw.h
+            editing: dw.editing
+            title: lookLoad.item?.title ?? ""
+            shown: lookLoad.item?.shown ?? true
+            clickable: lookLoad.item?.clickable ?? false
+            onClicked: lookLoad.item?.clicked()
+            onWheel: d => lookLoad.item?.wheel(d)
+            Loader {
+                id: lookLoad
+                width: parent.width
+                sourceComponent: ({ clock: lClock, calendar: lCalendar, stats: lStats, media: lMedia, cava: dw.look === "continuum" ? lWave : lCava, batteries: lBatteries, countdown: lCountdown, discord: lDms })[dw.key] ?? null
+            }
+            Component { id: lClock; LookClock { ctx: dw.ctx; look: dw.look; availH: lk.availH } }
+            Component { id: lCalendar; LookCalendar { ctx: dw.ctx; look: dw.look; availH: lk.availH; editing: dw.editing } }
+            Component { id: lStats; LookStats { ctx: dw.ctx; look: dw.look; availH: lk.availH } }
+            Component { id: lMedia; LookMedia { ctx: dw.ctx; look: dw.look; availH: lk.availH } }
+            Component { id: lCava; LookCava { opacity: dw.cavaInk; ctx: dw.ctx; look: dw.look; availH: lk.availH } }
+            Component { id: lWave; LookWave { opacity: dw.cavaInk; ctx: dw.ctx; look: dw.look; availH: lk.availH } }
+            Component { id: lBatteries; LookBatteries { ctx: dw.ctx; look: dw.look; availH: lk.availH } }
+            Component { id: lCountdown; LookCountdown { ctx: dw.ctx; look: dw.look; availH: lk.availH; inst: dw.inst } }
+            Component { id: lDms; LookDms { ctx: dw.ctx; look: dw.look; availH: lk.availH; editing: dw.editing; onOpenIt: dw.openDiscord() } }
+        }
+    }
+
     Component {
         id: cClock
         Card {
             id: clockCard
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
             clickable: true
@@ -285,6 +322,8 @@ Item {
             id: cal
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
             // scroll to page months, click the title area to come back; click a day for its tasks/holidays
@@ -332,6 +371,7 @@ Item {
                         width: Math.floor((cal.width - 32 - 12) / 7)
                         height: Math.round(cal.cellH)
                         color: isToday ? Theme.c.fg : "transparent"
+                        radius: Math.min(height / 2, Theme.roundS)
                         border.width: dayArea.containsMouse && !isToday ? 1 : 0
                         border.color: Theme.c.fg
                         // whole pixels: the bitmap font smears on half-pixel positions
@@ -383,6 +423,8 @@ Item {
             id: statsCard
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
             title: "SYSTEM" + (SysInfo.uptime ? "  ·  UP " + SysInfo.uptime.toUpperCase() : "")
@@ -409,6 +451,8 @@ Item {
             id: batCard
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
             title: "BATTERIES"
@@ -468,6 +512,8 @@ Item {
             id: media
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
             shown: ctx.player !== null && !!ctx.player.trackTitle
@@ -540,6 +586,8 @@ Item {
             id: lyrCard
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
             // hidden for tracks without lyrics (instrumentals), cava stays
@@ -608,10 +656,13 @@ Item {
             id: cavaCard
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
             Item {
                 id: cavaBox
+                opacity: dw.cavaInk
                 width: parent.width
                 height: cavaCard.availH > 0 ? cavaCard.availH : 130
                 // wider card = more bars (about 15px each), resampled from cava's 64
@@ -663,6 +714,8 @@ Item {
             id: textCard
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
             GradText {
@@ -691,6 +744,8 @@ Item {
             id: ph
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
             readonly property string file: dw.inst.file ?? ""
@@ -767,6 +822,8 @@ Item {
             id: nc
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
             readonly property var items: dw.inst.items ?? []
@@ -827,6 +884,8 @@ Item {
             id: cd
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
             readonly property var when: {
@@ -885,6 +944,8 @@ Item {
             id: qc
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
             clickable: true
@@ -937,6 +998,8 @@ Item {
             id: pc
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
             readonly property bool wrong: Theme.lockStatus === "wrong"
@@ -991,6 +1054,8 @@ Item {
             id: av
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
             readonly property string file: dw.inst.file || Theme.avatarFile
@@ -1063,6 +1128,8 @@ Item {
         Card {
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
             GradText {
@@ -1081,6 +1148,8 @@ Item {
         Card {
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
             GradText {
@@ -1100,6 +1169,8 @@ Item {
             id: wc
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
             readonly property string city: (dw.inst.city ?? "").trim()
@@ -1107,8 +1178,14 @@ Item {
             property var data: null
             property bool failed: false
             readonly property var now: data ? data.current_condition[0] : null
+            // the place's own time and sun, not this computer's ("2026-12-24 01:10 AM", "06:34 AM")
+            readonly property bool night: {
+                const min = t => { const m = /(\d+):(\d+) ([AP])M/.exec(t ?? ""); return m ? (m[1] % 12 + (m[3] === "P" ? 12 : 0)) * 60 + Number(m[2]) : -1; };
+                const a = data?.weather?.[0]?.astronomy?.[0], t = min(now?.localObsDateTime), up = min(a?.sunrise), down = min(a?.sunset);
+                return t >= 0 && up >= 0 && down >= 0 && (t < up || t > down);
+            }
             readonly property string place: city || (data?.nearest_area?.[0]?.areaName?.[0]?.value ?? "")
-            title: "WEATHER" + (place ? "  ·  " + place.toUpperCase() : "")
+            title: dw.look === "line" || dw.look === "now" ? "" : "WEATHER" + (place ? "  ·  " + place.toUpperCase() : "")
             clickable: true
             onClicked: Qt.openUrlExternally("https://wttr.in/" + encodeURIComponent(city))
             function deg(c, f) { return (fahr ? f : c) + "°"; }
@@ -1138,10 +1215,25 @@ Item {
                 wrapMode: Text.WordWrap
                 font.family: Theme.font; font.pixelSize: 13; color: Theme.c.dim
             }
+            // the line look: icon, degrees, words, place
+            Item {
+                visible: !!wc.now && dw.look === "line"
+                width: parent.width
+                height: 26
+                WeatherIcon { anchors.verticalCenter: parent.verticalCenter; size: 24; kind: nowIcon.kind }
+                LookText { id: lineDeg; x: 34; anchors.verticalCenter: parent.verticalCenter; raw: wc.now ? wc.deg(wc.now.temp_C, wc.now.temp_F) : ""; tr: false; px: 26; font.bold: true; color: Theme.c.bright }
+                LookText { id: linePlace; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; raw: wc.place; tr: false; color: Theme.c.mid }
+                LookText { x: lineDeg.x + lineDeg.width + 10; width: linePlace.x - x - 8; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; raw: (wc.now?.weatherDesc?.[0]?.value ?? "").trim().toLowerCase() }
+            }
             Row {
-                visible: !!wc.now
+                visible: !!wc.now && (!dw.look || dw.look === "now")
                 spacing: 14
-                PixelIcon { anchors.verticalCenter: parent.verticalCenter; kind: dw.weatherKind(wc.now?.weatherDesc?.[0]?.value ?? ""); px: 5 }
+                WeatherIcon {
+                    id: nowIcon
+                    anchors.verticalCenter: parent.verticalCenter
+                    size: 48
+                    kind: nowIcon.pick({ code: wc.now?.weatherCode, night: wc.night, wind: Number(wc.now?.windspeedKmph), moon: wc.data?.weather?.[0]?.astronomy?.[0]?.moon_phase })
+                }
                 Column {
                     anchors.verticalCenter: parent.verticalCenter
                     GradText {
@@ -1157,7 +1249,7 @@ Item {
                 }
             }
             GradText {
-                visible: !!wc.now
+                visible: !!wc.now && !dw.look
                 width: parent.width
                 elide: Text.ElideRight
                 raw: wc.now ? "feels " + wc.deg(wc.now.FeelsLikeC, wc.now.FeelsLikeF) + "  ·  wind "
@@ -1166,7 +1258,7 @@ Item {
                 font.family: Theme.font; font.pixelSize: 13; color: Theme.c.dim
             }
             Row {
-                visible: !!wc.data
+                visible: !!wc.data && (!dw.look || dw.look === "days")
                 width: parent.width
                 Repeater {
                     model: wc.data ? wc.data.weather.slice(0, 3) : []
@@ -1181,7 +1273,7 @@ Item {
                         }
                         Row {
                             spacing: 6
-                            PixelIcon { anchors.verticalCenter: parent.verticalCenter; kind: dw.weatherKind(modelData.hourly?.[4]?.weatherDesc?.[0]?.value ?? ""); px: 2 }
+                            WeatherIcon { id: dayIcon; anchors.verticalCenter: parent.verticalCenter; size: 24; kind: dayIcon.pick({ code: modelData.hourly?.[4]?.weatherCode, wind: Number(modelData.hourly?.[4]?.windspeedKmph) }) }
                             GradText {
                                 anchors.verticalCenter: parent.verticalCenter
                                 raw: wc.deg(modelData.maxtempC, modelData.maxtempF) + " " + wc.deg(modelData.mintempC, modelData.mintempF)
@@ -1203,6 +1295,8 @@ Item {
             title: "GUESTBOOK"
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
             readonly property string file: Theme.home + "/.local/state/saltator/guestbook-" + (dw.inst.id || "1") + ".png"
@@ -1276,6 +1370,8 @@ Item {
             id: act
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
 
@@ -1418,7 +1514,7 @@ Item {
                                 required property var modelData
                                 required property int index
                                 y: index * act.step
-                                width: act.cell; height: act.cell
+                                width: act.cell; height: act.cell; radius: Math.min(width / 3, Theme.round / 5)
                                 visible: modelData !== null
                                 color: act.levelColor(modelData?.l ?? 0)
                                 border.width: dayHover.containsMouse ? 1 : 0
@@ -1479,13 +1575,14 @@ Item {
         Card {
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
             clickable: true
             title: "DISCORD DMS" + (Notifs.dms.length ? "  ·  " + Notifs.dms.reduce((a, d) => a + d.count, 0) : "")
             onClicked: {
-                Quickshell.execDetached(["sh", "-c", "id=$(umbriel windows --json | jq -r '[.[] | select((.app_id // \"\") | test(\"discord|vesktop\"; \"i\"))][0].id // empty'); [ -n \"$id\" ] && umbriel msg window-focus \"$id\""]);
-                Notifs.dms = [];
+                dw.openDiscord();
             }
             GradText {
                 visible: !Notifs.dms.length
@@ -1544,6 +1641,7 @@ Item {
                         elide: Text.ElideRight
                         textFormat: Text.PlainText
                         raw: dmRow.modelData.name
+                        tr: false
                         grad: false
                         font.family: Theme.font; font.pixelSize: 13; font.bold: dmRow.call
                         color: dmRow.call ? dmRow.ink : Theme.c.bright
@@ -1570,6 +1668,8 @@ Item {
             id: blobCard
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
             clickable: true
@@ -1612,6 +1712,8 @@ Item {
             id: disc
             framed: dw.frame
             bg: dw.bg
+            pic: dw.inst.bgFile ?? ""
+            dark: dw.inst.bgDark ?? 0.55
             boxH: dw.h
             editing: dw.editing
             // always there: with nothing playing it's an empty record, a click opens the music player

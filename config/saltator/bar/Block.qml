@@ -8,12 +8,15 @@ Rectangle {
     property bool on: false
     property bool dimmed: false
     property int pad: 8
+    property bool raised: false         // a button of its own, not one of a row of choices
+    property string fontName: Theme.font
     signal clicked()
     signal wheel(int delta)
 
     implicitWidth: label.implicitWidth + pad * 2
     implicitHeight: label.implicitHeight + 6
-    color: on ? Theme.c.fg : "transparent"
+    radius: Math.min(height / 2, Theme.roundS)
+    color: on ? Theme.c.fg : raised ? Theme.c.bg : "transparent"
     border.width: area.containsMouse && !on ? 1 : 0
     border.color: Theme.c.fg
 
@@ -24,7 +27,7 @@ Rectangle {
         width: block.width - block.pad * 2
         elide: Text.ElideRight
         raw: block.text
-        font.family: Theme.font
+        font.family: block.fontName
         font.pixelSize: 13
         color: block.on ? Theme.c.bg : (block.dimmed ? Theme.c.dim : Theme.c.fg)
     }

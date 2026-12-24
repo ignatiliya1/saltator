@@ -4,6 +4,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Wayland
 import Quickshell.Widgets
 import Quickshell.Services.Pipewire
 import Quickshell.Services.SystemTray
@@ -16,8 +17,33 @@ ShellRoot {
     property var workspaces: []
     readonly property bool hypr: Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") !== null && Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") !== ""
     property string net: ""
-    property bool gameMode: false
+    // game mode: the "game" submap (Mod+Shift+G), or by itself while a game is fullscreen (settings game_auto)
+    property bool gameKeys: false
+    readonly property bool gameMode: gameKeys || gameAuto
     onGameModeChanged: { Theme.gameMode = gameMode; if (gameMode) Theme.achieve("game"); }
+    readonly property string gameWhen: Theme.settings.game_auto ?? "games"
+    readonly property var fullWins: Theme.compositor === "umbriel"
+        ? windows.filter(w => w.fullscreen && w.visible).map(w => ({ app: w.app_id || "", kind: w.content_type || "", out: w.output }))
+        : ToplevelManager.toplevels.values.filter(t => t.fullscreen).map(t => ({ app: t.appId || "", kind: "", out: t.screens.length ? t.screens[0].name : "" }))
+    function isGame(w) {
+        if (w.kind === "game") return true;
+        if (w.kind === "video") return false;
+        if (/^steam_app_|^gamescope|^minecraft|^net\.minecraft|^com\.mojang|\.exe$|^osu!?$|^sober$|^org\.vinegarhq\.sober/i.test(w.app)) return true;
+        return (DesktopEntries.heuristicLookup(w.app)?.categories ?? []).includes("Game");
+    }
+    readonly property var game: gameWhen === "off" ? null : fullWins.find(w => gameWhen === "fullscreen" || isGame(w)) ?? null
+    property bool gameAuto: false
+    onGameChanged: {
+        if (game) { gameOff.stop(); Theme.gameOutput = game.out; gameAuto = true; }
+        else if (gameAuto) gameOff.restart();
+    }
+    // a look at another workspace, or the game changing its window, isn't the end of it
+    Timer { id: gameOff; interval: 2000; onTriggered: { root.gameAuto = false; Theme.gameOutput = ""; } }
+    property bool keysByUs: false
+    onGameAutoChanged: {
+        if (gameAuto && Theme.settings.game_keys === true && !gameKeys) { keysByUs = true; Quickshell.execDetached(["saltator", "game", "on"]); }
+        else if (!gameAuto && keysByUs) { keysByUs = false; Quickshell.execDetached(["saltator", "game", "off"]); }
+    }
     readonly property string focusedOutput: (workspaces.find(w => w.focused) || {}).output || ""
 
     readonly property var sink: Pipewire.defaultAudioSink
@@ -65,7 +91,7 @@ ShellRoot {
     Timer { running: Theme.widget("updates"); interval: root.updChecked ? 3600000 : 10000; repeat: true; onTriggered: { root.updChecked = true; if (!updCount.running) updCount.running = true; } }
     Process {
         id: updRun
-        command: ["env", "-u", "QT_QUICK_BACKEND", "foot", "--app-id", "saltator-update", "--title", "updates", "bash", root.updatesSh, "run"]
+        command: ["env", "-u", "QT_QUICK_BACKEND", "-u", "MALLOC_CONF", "foot", "--app-id", "saltator-update", "--title", "updates", "bash", root.updatesSh, "run"]
         onExited: updCount.running = true
     }
 
@@ -74,6 +100,29 @@ ShellRoot {
 
     // settings app: one window, wherever the compositor puts it
     SettingsApp {}
+    MonitorAsk {}
+    // start guide: once after a fresh install (the installer leaves the file)
+    Guide {}
+    News {}
+    ScreenCorners {}
+    DockRoom {}
+    Process {
+        running: true
+        command: ["sh", "-c", 'f="$HOME/.local/state/saltator/welcome"; [ -e "$f" ] && rm -f "$f" && echo yes']
+        stdout: StdioCollector { onStreamFinished: if (text.trim() === "yes") Theme.welcomeOpen = true }
+    }
+
+    // next output device that is there (headphones, speakers...): right-click on the bar's volume, `saltator audio next`
+    function nextOutput() {
+        const all = Pipewire.nodes.values.filter(n => n.isSink && !n.isStream && n.audio).sort((a, b) => a.name.localeCompare(b.name));
+        if (!all.length) return;
+        const n = all[(all.findIndex(s => s === sink) + 1) % all.length];
+        Pipewire.preferredDefaultAudioSink = n;
+        Theme.osdText = n.description || n.nickname || n.name;
+        Theme.osd("device", 0, false);
+        osdHold.restart();
+    }
+    Timer { id: osdHold; interval: 1200 }   // the new device reports its volume: don't cover its name
     // screenshot popup + editor (both lazy, like the settings window)
     ShotPopup {}
     ShotEditor {}
@@ -94,6 +143,15 @@ ShellRoot {
         }
         function remind(when: string, text: string): string { return Agenda.addReminder(text, when) ? "ok" : "can't read: " + when; }
         function panelTab(tab: string): void { Theme.panelTab = tab; Theme.output = root.focusedOutput; Theme.open = "panel"; }
+        // every workspace with its windows; again while it's open: next window
+        function overview(): void {
+            if (Theme.open === "overview") { Theme.overviewStep++; return; }
+            Theme.output = root.focusedOutput || Quickshell.screens[0]?.name || "";
+            Theme.open = "overview";
+        }
+        function welcome(): void { Theme.welcomeOutput = root.focusedOutput; Theme.welcomeOpen = true; }
+        function news(): void { Theme.newsOutput = root.focusedOutput; Theme.newsOpen = true; }
+        function nextOutput(): void { root.nextOutput(); }
         function wall(): void { Theme.toggle("wall", root.focusedOutput); }
         function settings(): void { Theme.toggle("settings", root.focusedOutput); }
         function settingsPage(page: string): void { Theme.settingsPage = page; Theme.settingsOpen = true; }
@@ -140,7 +198,7 @@ ShellRoot {
         function onMutedChanged() { root.volOsd(); }
     }
     function volOsd() {
-        if (Theme.open === "panel" || !sink?.audio) return;
+        if (Theme.open === "panel" || !sink?.audio || osdHold.running) return;
         Theme.osd("volume", Math.round(sink.audio.volume * 100), sink.audio.muted);
     }
 
@@ -163,11 +221,11 @@ ShellRoot {
     }
     Timer { id: wsRestart; interval: 2000; onTriggered: wsProc.running = true }
 
-    // windows for the dock: Umbriel streams them; niri / sway / Hyprland give the dock their foreign-toplevel list
+    // windows for the dock, the overview and game mode: Umbriel streams them; niri / sway / Hyprland give the dock their foreign-toplevel list
     property var windows: []
     Process {
         id: winProc
-        running: Theme.compositor === "umbriel" && (Theme.settings.dock ?? "auto") !== "off"
+        running: Theme.compositor === "umbriel"
         command: ["umbriel", "subscribe", "windows"]
         stdout: SplitParser {
             onRead: line => {
@@ -176,7 +234,7 @@ ShellRoot {
         }
         onExited: if (running === false && Theme.compositor === "umbriel") winRestart.start()
     }
-    Timer { id: winRestart; interval: 2000; onTriggered: winProc.running = Theme.compositor === "umbriel" && (Theme.settings.dock ?? "auto") !== "off" }
+    Timer { id: winRestart; interval: 2000; onTriggered: winProc.running = Theme.compositor === "umbriel" }
 
     // gaming mode = umbriel "game" submap (Mod+Shift+G / `saltator game`)
     Process {
@@ -185,7 +243,7 @@ ShellRoot {
         command: root.feed("submap")
         stdout: SplitParser {
             onRead: line => {
-                try { root.gameMode = JSON.parse(line).data === "game"; } catch (e) {}
+                try { root.gameKeys = JSON.parse(line).data === "game"; } catch (e) {}
             }
         }
         onExited: submapRestart.start()
@@ -261,7 +319,7 @@ ShellRoot {
                 WallPicker { modelData: scope.modelData }
             }
             Desktop { modelData: scope.modelData }
-            Dock { modelData: scope.modelData; wins: root.windows; paused: root.gameMode }
+            Dock { modelData: scope.modelData; wins: root.windows; paused: root.gameKeys }
             Fun { modelData: scope.modelData; paused: root.gameMode }
             NotifCenter { modelData: scope.modelData; barWidth: scope.barWidth }
             TimerPopup { modelData: scope.modelData }
@@ -269,6 +327,10 @@ ShellRoot {
             LazyLoader {
                 active: Theme.open === "capture" && Theme.output === scope.modelData.name
                 CaptureBar { modelData: scope.modelData }
+            }
+            LazyLoader {
+                active: Theme.open === "overview" && Theme.output === scope.modelData.name
+                Overview { modelData: scope.modelData; spaces: root.workspaces; wins: root.windows }
             }
             LazyLoader {
                 active: Theme.open === "launcher" && Theme.output === scope.modelData.name
@@ -306,11 +368,11 @@ ShellRoot {
                         : Theme.barThick
                     // windows already keep the compositor gap (18) from the zone edge; pull the zone in so
                     // the window-to-bar distance matches barGap instead of stacking both
-                    exclusiveZone: (Theme.floating ? Theme.barThick - (18 - Theme.barGap) : Theme.barThick) + (Theme.barPos === Theme.dockPos ? Theme.dockRoom : 0)
+                    exclusiveZone: (Theme.floating ? Theme.barThick - (18 - Theme.barGap) : Theme.barThick) + (Theme.barPos === Theme.dockPos && Theme.dockOn(scope.modelData.name) ? Theme.dockRoom : 0)
                     color: "transparent"
                     readonly property bool glitchZone: true   // glitch effect (GradText)
                     // islands / pills: the space between the boxes lets clicks through to the windows below
-                    mask: Theme.barStyle === "strip" ? null : boxMask
+                    mask: Theme.barBand ? null : boxMask
                     Region {
                         id: boxMask
                         Region { item: leftBox }
@@ -360,8 +422,11 @@ ShellRoot {
                         return out;
                     }
                     // status blocks fill the bar's height themselves (no padding around them)
-                    readonly property var flush: ["vol", "net", "bt", "panel", "launcher", "lock"]
-                    readonly property bool pills: Theme.barStyle === "pills"
+                    readonly property var flush: ["vol", "net", "bt", "panel", "launcher", "lock"].concat(chips && !Theme.vertical ? ["notifs"] : [])
+                    readonly property bool chips: Theme.barStyle === "chips"         // boxes on a band (roundy style)
+                    readonly property bool pills: chips || Theme.barStyle === "pills"
+                    readonly property int chipH: chips ? Theme.barThick - 8 : Theme.barThick
+                    readonly property bool icons: chips && Theme.roundy && !Theme.vertical   // blocky keeps the words
                     // room the media title may take: what's left of the left zone (up to the center zone, which
                     // itself is held off the right zone) after the workspace numbers
                     // (from the configured length, not the actual one: the bar grows for its zones, and a long title
@@ -384,6 +449,7 @@ ShellRoot {
                         if (key === "media") return Theme.settings.show_media !== false && root.player !== null && !!root.player.trackTitle;
                         if (key === "battery") return Batteries.devices.length > 0 || Batteries.denied.length > 0;
                         if (key === "privacy") return root.micApps.length + root.camApps.length + root.screenApps.length > 0;
+                        if (key === "tray") return SystemTray.items.values.length > 0;
                         if (key === "updates") return root.updates > 0;
                         return true;
                     }
@@ -391,7 +457,7 @@ ShellRoot {
                         return ({
                             workspaces: cWorkspaces, media: cMedia, date: cDate, clock: cClock, datetime: cDateTime,
                             cpu: cCpu, ram: cRam, temp: cTemp, disk: cDisk, battery: cBattery, uptime: cUptime,
-                            tray: cTray, notifs: cNotifs, vol: cVol, net: cNet, bt: cBt,
+                            tray: cTray, notifs: bar.chips && !Theme.vertical ? cNotifsChip : cNotifs, vol: cVol, net: cNet, bt: cBt,
                             launcher: cLauncher, lock: cLock, panel: cPanel, mood: cMood,
                             privacy: cPrivacy, updates: cUpdates,
                         })[key] ?? null;
@@ -413,15 +479,24 @@ ShellRoot {
                                     raw: Theme.haunt === "ws" ? (index + 1 + Theme.hauntStep * 7) % 10 : index + 1
                                     font.family: Theme.font
                                     font.pixelSize: 13
-                                    color: ws && ws.active ? Theme.c.bright : (ws && ws.occupied ? Theme.c.fg : Theme.c.dim)
+                                    z: 1
+                                    color: ws && ws.active ? (bar.chips ? Theme.c.bg : Theme.c.bright) : (ws && ws.occupied ? Theme.c.fg : Theme.c.dim)
 
                                     Rectangle {
-                                        visible: !!(parent.ws && parent.ws.active)
+                                        visible: !!(parent.ws && parent.ws.active) && !bar.chips
                                         anchors.top: parent.bottom
                                         anchors.horizontalCenter: parent.horizontalCenter
                                         width: parent.width + 4
                                         height: 2
                                         color: Theme.c.bright
+                                    }
+                                    Rectangle {
+                                        z: -1
+                                        visible: !!(parent.ws && parent.ws.active) && bar.chips
+                                        anchors.centerIn: parent
+                                        width: 18; height: 18
+                                        radius: Math.min(9, Theme.roundS)
+                                        color: Theme.c.fg
                                     }
                                     MouseArea {
                                         anchors.fill: parent
@@ -623,6 +698,18 @@ ShellRoot {
                         }
                     }
 
+                    Component {
+                        id: cNotifsChip
+                        Status {
+                            text: (Notifs.dnd ? "DND" : "MSG") + (Notifs.list.length ? " " + Notifs.list.length : "")
+                            tab: "-"
+                            icon: Notifs.dnd ? "off" : "bell"
+                            lit: Notifs.unread > 0
+                            dimmed: !Notifs.list.length
+                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Theme.toggle("notifs", scope.modelData.name) }
+                        }
+                    }
+
                     // full-height status block: inverted while the control panel shows its tab
                     component Status: Rectangle {
                         id: status
@@ -630,26 +717,47 @@ ShellRoot {
                         property string tab
                         property bool dimmed: false
                         signal wheel(int delta)
+                        signal altClicked()
                         readonly property bool active: Theme.open === "panel" && Theme.output === scope.modelData.name
                             && (tab === "" || Theme.panelTab === tab)
-                        height: Theme.vertical ? statusText.implicitHeight + 8 : Theme.barThick
-                        width: Theme.vertical ? Theme.barThick - (bar.pills ? 4 : 0) : statusText.implicitWidth + 20
-                        color: active ? Theme.c.fg : "transparent"
+                        height: Theme.vertical ? statusText.implicitHeight + 8 : bar.chipH
+                        width: Theme.vertical ? bar.chipH - (bar.pills ? 4 : 0) : bare ? 30 : statusText.implicitWidth + (glyph ? 38 : 20)
+                        // chips: an icon in place of the word, filled while it's on
+                        property string icon: ""
+                        property real level: 1
+                        property bool lit: false
+                        readonly property bool glyph: bar.icons && icon !== ""
+                        readonly property string label: glyph ? text.replace(/^(VOL|NET|BT|LOCK|APPS|MSG|DND|≡) ?/, "") : text
+                        readonly property bool bare: glyph && label === ""
+                        readonly property bool full: active || (lit && bar.chips && !Theme.vertical)
+                        color: active ? (bar.chips ? Theme.c.bright : Theme.c.fg) : full ? Theme.c.fg : "transparent"
+                        radius: bar.chips ? Math.min(bar.chipH / 2, Theme.roundS) : Theme.barStyle === "strip" && !Theme.floating ? 0 : Math.min(Theme.barThick / 2, Theme.round)
+                        Glyph {
+                            visible: status.glyph
+                            x: status.bare ? 7 : 9
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: status.icon
+                            level: status.level
+                            color: status.full ? Theme.c.bg : status.dimmed ? Theme.c.dim : Theme.c.fg
+                        }
                         GradText {
                             id: statusText
                             anchors.centerIn: parent
+                            anchors.horizontalCenterOffset: status.glyph ? 10 : 0
+                            visible: !status.bare
                             width: implicitWidth
                             stack: Theme.vertical
                             horizontalAlignment: Text.AlignHCenter
-                            raw: status.text
+                            raw: status.label
                             font.family: Theme.font
                             font.pixelSize: 13
-                            color: status.active ? Theme.c.bg : status.dimmed ? Theme.c.dim : Theme.c.fg
+                            color: status.full ? Theme.c.bg : status.dimmed ? Theme.c.dim : Theme.c.fg
                         }
                         MouseArea {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: status.tab ? bar.panelTab(status.tab) : Theme.toggle("panel", scope.modelData.name)
+                            acceptedButtons: status.text.startsWith("VOL") ? Qt.LeftButton | Qt.RightButton : Qt.LeftButton
+                            onClicked: m => m.button === Qt.RightButton ? status.altClicked() : status.tab ? bar.panelTab(status.tab) : Theme.toggle("panel", scope.modelData.name)
                             onWheel: w => status.wheel(w.angleDelta.y)
                         }
                     }
@@ -658,19 +766,24 @@ ShellRoot {
                         Status {
                             text: Theme.haunt === "vol" ? Theme.hauntText : "VOL " + root.vol
                             tab: "sound"
+                            icon: "vol"
+                            level: !root.sink?.audio || root.sink.audio.muted ? 0 : root.sink.audio.volume
+                            lit: level > 0
+                            onAltClicked: root.nextOutput()
                             onWheel: d => {
                                 if (root.sink?.audio)
                                     root.sink.audio.volume = Math.max(0, Math.min(1.5, root.sink.audio.volume + (d > 0 ? 0.05 : -0.05)));
                             }
                         }
                     }
-                    Component { id: cNet; Status { text: Theme.vertical ? "NET" : "NET " + root.net; dimmed: root.net === "offline"; tab: "wifi" } }
-                    Component { id: cBt; Status { text: root.btConnected ? "BT " + root.btConnected : "BT"; dimmed: !root.btConnected; tab: "bt" } }
-                    Component { id: cPanel; Status { text: "≡"; tab: "" } }
+                    Component { id: cNet; Status { text: Theme.vertical ? "NET" : "NET " + root.net; dimmed: root.net === "offline"; tab: "wifi"; icon: dimmed ? "off" : "wifi"; lit: !dimmed } }
+                    Component { id: cBt; Status { text: root.btConnected ? "BT " + root.btConnected : "BT"; dimmed: !root.btConnected; tab: "bt"; icon: "bt"; lit: !dimmed } }
+                    Component { id: cPanel; Status { text: "≡"; tab: ""; icon: "menu" } }
                     Component {
                         id: cLauncher
                         Status {
                             text: "APPS"
+                            icon: "apps"
                             tab: "-"
                             color: Theme.open === "launcher" && Theme.output === scope.modelData.name ? Theme.c.fg : "transparent"
                             MouseArea {
@@ -687,6 +800,7 @@ ShellRoot {
                         id: cLock
                         Status {
                             text: "LOCK"
+                            icon: "lock"
                             tab: "-"
                             MouseArea {
                                 anchors.fill: parent
@@ -708,18 +822,19 @@ ShellRoot {
                         readonly property int needH: leftRow.width + centerRow.width + rightRow.width + 2 * centerRow.gap + 2 * edge + 8
                         readonly property bool boxes: Theme.barStyle === "islands"
                         // room between a zone and its box edge / the bar's ends (pills sit right at the ends)
-                        readonly property int edge: bar.pills ? 0 : Theme.vertical ? 8 : 14
+                        readonly property int edge: bar.chips ? 5 : bar.pills ? 0 : Theme.vertical ? 8 : 14
                         // a status block last in a zone goes flush to the end, like the strip always did
                         function endPad(zone) {
                             const z = bar.zones[zone] || [];
-                            return z.length && bar.flush.includes(z[z.length - 1]) ? 0 : edge;
+                            return !bar.chips && z.length && bar.flush.includes(z[z.length - 1]) ? 0 : edge;
                         }
 
                         // strip: one band under everything
                         Rectangle {
                             anchors.fill: parent
-                            visible: Theme.barStyle === "strip"
+                            visible: Theme.barBand
                             color: Theme.c.bg
+                            radius: Theme.floating ? Math.min(Theme.barThick / 2, Theme.round) : 0
                         }
 
                         // right-click anywhere not covered by a widget: bar menu
@@ -736,6 +851,7 @@ ShellRoot {
                             width: Theme.vertical ? parent.width : (leftRow.width ? leftRow.x + leftRow.width + content.edge : 0)
                             height: Theme.vertical ? (leftRow.height ? leftRow.y + leftRow.height + content.edge : 0) : parent.height
                             color: content.boxes ? Theme.c.bg : "transparent"
+                            radius: content.boxes ? Math.min(Theme.barThick / 2, Theme.round) : 0
                             border.width: content.boxes ? 1 : 0
                             border.color: Theme.c.dim
                         }
@@ -746,6 +862,7 @@ ShellRoot {
                             width: Theme.vertical ? parent.width : (centerRow.width ? centerRow.width + 2 * content.edge : 0)
                             height: Theme.vertical ? (centerRow.height ? centerRow.height + 2 * content.edge : 0) : parent.height
                             color: content.boxes ? Theme.c.bg : "transparent"
+                            radius: content.boxes ? Math.min(Theme.barThick / 2, Theme.round) : 0
                             border.width: content.boxes ? 1 : 0
                             border.color: Theme.c.dim
                         }
@@ -756,6 +873,7 @@ ShellRoot {
                             width: Theme.vertical ? parent.width : (rightRow.width ? parent.width - x : 0)
                             height: Theme.vertical ? (rightRow.height ? parent.height - y : 0) : parent.height
                             color: content.boxes ? Theme.c.bg : "transparent"
+                            radius: content.boxes ? Math.min(Theme.barThick / 2, Theme.round) : 0
                             border.width: content.boxes ? 1 : 0
                             border.color: Theme.c.dim
                         }
@@ -773,7 +891,7 @@ ShellRoot {
 
                             // gaming mode badge; click to leave
                             GradText {
-                                visible: root.gameMode
+                                visible: root.gameKeys
                                 raw: "GAME"
                                 font.family: Theme.font
                                 font.pixelSize: 13
@@ -867,10 +985,11 @@ ShellRoot {
                             readonly property int padH: bar.pills && !fl ? 10 : 0
                             readonly property bool sep: parent === centerRow && index > 0 && Theme.barStyle === "strip" && !Theme.vertical
                             visible: bar.shown(modelData)
-                            width: Theme.vertical ? (bar.pills ? Theme.barThick : ld.width) : (sep ? sepText.width : 0) + ld.width + 2 * padH
-                            height: Theme.vertical ? ld.height + (bar.pills ? (fl ? 4 : 10) : 0) : (bar.pills ? Theme.barThick : ld.height)
-                            color: bar.pills ? Theme.c.bg : "transparent"
-                            border.width: bar.pills ? 1 : 0
+                            width: Theme.vertical ? (bar.pills ? bar.chipH : ld.width) : (sep ? sepText.width : 0) + ld.width + 2 * padH
+                            height: Theme.vertical ? ld.height + (bar.pills ? (fl ? 4 : 10) : 0) : (bar.pills ? bar.chipH : ld.height)
+                            color: bar.chips ? Theme.c.bg_alt : bar.pills ? Theme.c.bg : "transparent"
+                            radius: bar.chips ? Math.min(bar.chipH / 2, Theme.roundS) : bar.pills ? Math.min(Theme.barThick / 2, Theme.round) : 0
+                            border.width: bar.pills && !bar.chips ? 1 : 0
                             border.color: Theme.c.dim
                             GradText {
                                 id: sepText

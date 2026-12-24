@@ -67,7 +67,7 @@ preserve_split = false
 [keybinds]
 
 # Apps
-"Mod+Q" = { action = "spawn foot", repeat = false }
+"Mod+Q" = { action = "spawn saltator term", repeat = false }
 "Mod+A" = { action = "spawn saltator cava", repeat = false }
 "Mod+Alt+A" = { action = "spawn saltator cava blocks", repeat = false }
 "Mod+Ctrl+A" = { action = "spawn saltator cava bands", repeat = false }
@@ -79,6 +79,7 @@ preserve_split = false
 "Mod+B" = { action = "spawn xdg-open https://", repeat = false }
 "Mod+E" = { action = "spawn saltator files", repeat = false }
 "Mod+Backspace" = { action = "overview-toggle", repeat = false }
+"Mod+Tab" = { action = "spawn saltator overview", repeat = false }
 "Mod+C" = { action = "window-close", repeat = false }
 "Mod+Alt+F" = { action = "window-toggle-maximize-to-edges", repeat = false }
 "Mod+Z" = { action = "window-toggle-floating", repeat = false }

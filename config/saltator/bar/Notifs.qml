@@ -12,7 +12,25 @@ Singleton {
     property var popups: []      // newest first, shown on the focused output
     property int unread: 0
     property var times: ({})     // id -> arrival ms, for "5m ago"
+    // not looked at yet (dock badges): the center, or going to the app, clears them
+    property var freshIds: ({})
+    readonly property var fresh: list.filter(n => n && freshIds[n.id])
+    function markSeen(match) {
+        const f = {};
+        for (const n of fresh) if (match && !match(n)) f[n.id] = true;
+        freshIds = f;
+    }
     readonly property bool dnd: !!Theme.settings.dnd
+    // game mode: popups wait (settings game_quiet), afterwards one line says how many came
+    readonly property bool gaming: Theme.gameMode && Theme.settings.game_quiet !== false
+    property int missed: 0
+    onGamingChanged: {
+        if (gaming) { missed = 0; popups = []; }
+        else if (missed > 0) {
+            Quickshell.execDetached(["notify-send", "-e", "-a", "saltator", Theme.tr("while you played"), Theme.tr("notifications") + ": " + missed]);
+            missed = 0;
+        }
+    }
 
     SystemClock { id: clock; precision: SystemClock.Minutes }
     readonly property date now: clock.date
@@ -22,31 +40,49 @@ Singleton {
         return s < 60 ? "now" : s < 3600 ? Math.floor(s / 60) + "m" : s < 86400 ? Math.floor(s / 3600) + "h" : Math.floor(s / 86400) + "d";
     }
 
-    // Discord private messages and calls for the desktop widget, newest first: { name, call, group, ringing, count, at }.
+    // Discord private messages and calls for the desktop widget, newest first: { name, app, call, group, ringing, count, at, pic, note }.
     // Names only, in memory only: the message text is never kept. Server messages are titled "name (#channel, ...)"
     property var dms: []
+    // the picture in a notification lives as long as the notification: hold on to those in the list
+    property var held: []
+    onDmsChanged: {
+        const keep = dms.map(d => d.note).filter(n => n);
+        for (const n of keep) if (!held.includes(n)) n.Retainable.lock();
+        for (const n of held) if (n && !keep.includes(n)) n.Retainable.unlock();
+        held = keep;
+    }
     readonly property int ringMax: 60000
     function agoMs(t) {
         const s = Math.max(0, (now.getTime() - t) / 1000);
         return s < 60 ? "now" : s < 3600 ? Math.floor(s / 60) + "m" : s < 86400 ? Math.floor(s / 3600) + "h" : Math.floor(s / 86400) + "d";
     }
     function noteDm(n) {
-        if (!/discord|vesktop/i.test((n.appName || "") + " " + (n.desktopEntry || ""))) return;
+        const from = (n.appName || "") + " " + (n.desktopEntry || "");
+        const app = /yapfast/i.test(from) ? "yapfast" : /discord|vesktop/i.test(from) ? "discord" : "";
+        if (!app) return;
         // Discord wraps each part of a title in invisible isolates (U+2068/9). A server message is titled
         // "name (#channel, category)": two parts in the brackets, or one that starts with #
         const plain = s => String(s || "").replace(/[\u2066-\u2069\u200e\u200f]/g, "").trim();
-        const raw = String(n.summary || "").trim(), title = plain(raw), body = plain(n.body);
-        const server = /\(#/.test(title) || /\(\u2068[^\u2069]*\u2069, \u2068[^\u2069]*\u2069\)$/.test(raw);
+        const raw = String(n.summary || "").trim(), body = plain(n.body);
+        let title = plain(raw);
+        // Yapfast: "name", "name in group", "name in #channel (server)"; its update notices are titled "Yapfast ..."
+        const yap = app === "yapfast", place = yap ? title.match(/^(.+?) in (.+)$/) : null;
+        if (yap && /^yapfast\b/i.test(title)) return;
+        const server = yap ? / in #.* \(.*\)$/.test(title) : /\(#/.test(title) || /\(\u2068[^\u2069]*\u2069, \u2068[^\u2069]*\u2069\)$/.test(raw);
         // a group chat has one part: "name (group)"
-        const group = !server && / \(\u2068[^\u2069]*\u2069\)$/.test(raw);
+        const group = !server && yap ? !!place || / is calling$/.test(body) : !server && / \(\u2068[^\u2069]*\u2069\)$/.test(raw);
         if (!title || server) return;
+        // the same look as Discord's own
+        if (place) title = place[1] + " (" + place[2] + ")";
         // the whole text has to match: "started a call that lasted ..." is over, and people type about calls
-        const call = /^(incoming (video |voice )?call|.{1,40} started a (video |voice )?call)\W*$/i.test(body);
+        const call = /^(incoming (video |voice )?call|.{1,40} started a (video |voice )?call)\W*$/i.test(body) || yap && /^.{1,40} is calling$/.test(body);
         const same = dms.find(d => d.name === title && d.call === call);
         const at = Date.now();
+        // both clients open: the second one's copy of the same message
+        if (same && same.app !== app && at - same.at < 5000) return;
         // a call rings until Discord closes its notification (or ringMax)
         if (call) n.closed.connect(() => notifs.endRing(d => d.at === at));
-        dms = [{ name: title, call: call, group: group, ringing: call, count: (same?.count ?? 0) + 1, at: at }].concat(dms.filter(d => d !== same)).slice(0, 8);
+        dms = [{ name: title, app: app, call: call, group: group, ringing: call, count: (same?.count ?? 0) + 1, at: at, pic: String(n.image || ""), note: n }].concat(dms.filter(d => d !== same)).slice(0, 8);
     }
     function endRing(match) {
         if (dms.some(d => d.ringing && match(d)))
@@ -110,9 +146,12 @@ Singleton {
             t[n.id] = Date.now();
             notifs.times = t;
             notifs.unread++;
-            notifs.noteDm(n);
+            notifs.freshIds = Object.assign({}, notifs.freshIds, { [n.id]: true });
+            // carried over a shell reload: already seen, don't list or ring again
+            if (!n.lastGeneration) notifs.noteDm(n);
             n.closed.connect(() => { notifs.popups = notifs.popups.filter(p => p && p !== n); });
-            if (!notifs.dnd || n.urgency === NotificationUrgency.Critical)
+            if (notifs.gaming && !notifs.dnd && n.urgency !== NotificationUrgency.Critical) notifs.missed++;
+            if (!notifs.dnd && !notifs.gaming || n.urgency === NotificationUrgency.Critical)
                 notifs.popups = [n].concat(notifs.popups.filter(p => p && p.id !== n.id)).slice(0, 5);
         }
     }

@@ -14,6 +14,7 @@ Rectangle {
     function clear() { input.text = ""; }
 
     implicitHeight: 26
+    radius: Math.min(height / 2, Theme.roundS)
     color: Theme.c.bg_alt
     border.width: input.activeFocus ? 2 : 1
     border.color: Theme.c.fg

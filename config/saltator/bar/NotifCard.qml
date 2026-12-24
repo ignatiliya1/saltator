@@ -18,13 +18,15 @@ Rectangle {
 
     implicitHeight: body.implicitHeight + 24 + (popup && timeout ? 3 : 0)
     color: Theme.c.outer
+    radius: Theme.round
 
     Rectangle {
         anchors.fill: parent
         anchors.margins: 2
         color: card.critical ? Theme.c.bg_alt : Theme.c.bg
+        radius: Math.max(0, Theme.round - 2)
         border.width: 2
-        border.color: card.critical ? Theme.c.bright : Theme.c.fg
+        border.color: card.critical ? Theme.c.bright : Theme.line
 
         // counts hover over the buttons too, so the timeout stays paused
         HoverHandler { id: hover }

@@ -30,13 +30,15 @@ PopupWindow {
         anchors.fill: parent
         implicitHeight: col.implicitHeight + 24
         color: Theme.c.outer
+        radius: Theme.round
 
         Rectangle {
             anchors.fill: parent
             anchors.margins: 2
             color: Theme.c.bg
+            radius: Math.max(0, Theme.round - 2)
             border.width: 2
-            border.color: Theme.c.fg
+            border.color: Theme.line
 
             Column {
                 id: col

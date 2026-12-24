@@ -70,13 +70,15 @@ PopupWindow {
         anchors.fill: parent
         implicitHeight: col.implicitHeight + 24
         color: Theme.c.outer
+        radius: Theme.round
 
         Rectangle {
             anchors.fill: parent
             anchors.margins: 2
             color: Theme.c.bg
+            radius: Math.max(0, Theme.round - 2)
             border.width: 2
-            border.color: Theme.c.fg
+            border.color: Theme.line
 
             Column {
                 id: col
@@ -117,7 +119,7 @@ PopupWindow {
                 Item { width: 1; height: 2 }
                 Heading { raw: "LAYOUT" }
                 Choice { label: "position"; key: "bar_position"; options: ["bottom", "top", "left", "right"] }
-                Choice { label: "shape"; key: "bar_style"; options: ["strip", "islands", "pills"] }
+                Choice { label: "shape"; key: "bar_style"; options: ["strip", "islands", "pills", "chips"] }
                 Choice { label: "length"; key: "bar_width"; options: ["narrow", "normal", "full"] }
                 Choice { label: "gap"; key: "bar_floating"; options: [false, true]; labels: ["docked", "floating"] }
                 Choice { label: "date"; key: "date_format"; options: ["dd.MM.yyyy", "ddd d MMM", "yyyy-MM-dd"]; labels: ["25.11", "Wed 25", "ISO"] }

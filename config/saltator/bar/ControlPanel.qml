@@ -44,6 +44,8 @@ PanelWindow {
         ? wifi.networks.values.filter(n => n.name).sort((a, b) => (b.connected - a.connected) || (b.signalStrength - a.signalStrength)).slice(0, 8)
         : []
     property string askPsk: ""
+    property bool sourceList: false
+    readonly property var sources: Pipewire.nodes.values.filter(n => !n.isSink && !n.isStream && n.audio)
     property bool sinkList: false  // output device list expanded   // ssid currently asking for a password
 
     readonly property var adapter: Bluetooth.defaultAdapter
@@ -121,6 +123,7 @@ PanelWindow {
         confirm = "";
         if (visible) brightGet.running = true;
         sinkList = false;
+        sourceList = false;
         if (!visible) {
             askPsk = "";
             if (adapter && adapter.discovering) adapter.discovering = false;
@@ -151,6 +154,7 @@ PanelWindow {
         anchors.fill: parent
         implicitHeight: body.implicitHeight + 32
         color: Theme.c.outer
+        radius: Theme.round
         focus: true
         Keys.onEscapePressed: Theme.open = ""
         Keys.onLeftPressed: panel.stepTab(-1)
@@ -161,8 +165,9 @@ PanelWindow {
             anchors.fill: parent
             anchors.margins: 2
             color: Theme.c.bg
+            radius: Math.max(0, Theme.round - 2)
             border.width: 2
-            border.color: Theme.c.fg
+            border.color: Theme.line
 
             Column {
                 id: body
@@ -297,6 +302,25 @@ PanelWindow {
                             onClicked: { Pipewire.preferredDefaultAudioSink = modelData; panel.sinkList = false; }
                         }
                     }
+                    // same for the microphone
+                    Block {
+                        visible: panel.sources.length > 1
+                        width: body.width
+                        text: (panel.sourceList ? "v " : "> ") + (panel.source ? panel.sinkLabel(panel.source) : "no microphone")
+                        on: panel.sourceList
+                        onClicked: panel.sourceList = !panel.sourceList
+                    }
+                    Repeater {
+                        model: panel.sourceList ? panel.sources.filter(n => n !== panel.source) : []
+                        Block {
+                            required property var modelData
+                            width: body.width
+                            text: "  " + panel.sinkLabel(modelData)
+                            dimmed: true
+                            onClicked: { Pipewire.preferredDefaultAudioSource = modelData; panel.sourceList = false; }
+                        }
+                    }
+                    Mixer { width: parent.width }
                 }
 
                 Column {

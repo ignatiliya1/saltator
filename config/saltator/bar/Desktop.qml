@@ -21,6 +21,7 @@ Scope {
     // this screen's cards; the Repeaters only rebuild when one is added / removed, moves just rebind
     // lock screen (bar/lock.qml): no window of its own, the lock surface shows the cards of `step`
     property bool headless: false
+    readonly property bool asleep: !headless && Theme.deskAsleep(modelData?.name ?? "")   // a game covers this screen
     property int step: 0
     readonly property var mine: (step ? Theme.lockCards(step) : Theme.deskList).filter(w => !w.out || w.out === modelData?.name)
     // what erased card parts show: the wallpaper, on the lock its blurred step background
@@ -193,7 +194,7 @@ Scope {
     // ---- cava: raw ascii frames ("12;40;...;") from ~/.config/saltator/cava-desktop.conf
     property var bars: []
     Process {
-        running: Theme.desk("cava")
+        running: Theme.desk("cava") && !win.asleep
         command: ["cava", "-p", Theme.home + "/.config/saltator/cava-desktop.conf"]
         stdout: SplitParser {
             onRead: line => win.bars = line.split(";").filter(x => x !== "").map(Number)
@@ -241,7 +242,7 @@ Scope {
 
         Repeater {
             id: deskRep
-            model: win.ids ? win.ids.split(",") : []
+            model: win.ids && !win.asleep ? win.ids.split(",") : []
             DeskWidget {
                 required property string modelData
                 ctx: win

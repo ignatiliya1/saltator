@@ -6,7 +6,7 @@ Row {
     property string label: ""
     spacing: 5
     Rectangle {
-        width: keyText.implicitWidth + 8; height: 18
+        width: keyText.implicitWidth + 8; height: 18; radius: Math.min(6, Theme.roundS)
         color: "transparent"; border.width: 1; border.color: Theme.c.dim
         Text { id: keyText; anchors.centerIn: parent; text: parent.parent.k; font.family: Theme.font; font.pixelSize: 11; color: Theme.c.fg }
     }

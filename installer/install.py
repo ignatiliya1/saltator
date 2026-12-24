@@ -1097,13 +1097,15 @@ def remove_terminal():
 # yours in ~/.config/saltator: kept through reinstall, saved to ~/.local/share/saltator on uninstall
 USER_FILES = ("settings.json", "keys.json")
 # yours in ~/.local/state/saltator: trophies, launcher history, the wallpaper and its colors
-USER_STATE = ("achievements.json", "launcher.json", "source", "source.color", "hue", "style", "night", "agenda.json")
+USER_STATE = ("achievements.json", "launcher.json", "source", "source.color", "hue", "style", "night", "agenda.json", "news_seen")
 
 
 def install_files(app, clean):
     say("Files")
     backup("before-install")
     dst = f"{CONF}/saltator"
+    # nothing of saltator here before (an uninstall keeps settings in DATA): not an update
+    fresh = not installed_version() and not any(os.path.exists(f"{d}/settings.json") for d in (dst, DATA))
     if clean and os.path.isdir(dst):
         keep = {n: open(f"{dst}/{n}").read() for n in USER_FILES if os.path.exists(f"{dst}/{n}")}
         shutil.rmtree(dst)
@@ -1122,6 +1124,11 @@ def install_files(app, clean):
             back.append(n)
     if back:
         note("your settings, keybinds, achievements and wallpaper from before the uninstall are back")
+    if fresh:
+        # the shell opens the start guide once; "what's new" is for updates
+        open(f"{STATE}/welcome", "w").close()
+        with open(f"{STATE}/news_seen", "w") as f:
+            f.write(f"{app.ver}\n")
     with open(f"{dst}/.version", "w") as f:
         f.write(f"{app.ver} {app.hash}\n")
     note("~/.config/saltator")
@@ -1674,6 +1681,10 @@ def do_install(app, clean=False):
         install_sddm()
     install_battery_rule()
     app.refresh()
+    if os.environ.get("WAYLAND_DISPLAY") and shell_pids():
+        # an update under a running shell: files were swapped one by one, start it clean on the new ones
+        sh([f"{BIN}/saltator", "restart"])
+        note("restarted the shell: it shows what's new")
     print()
     say(f"Done in {time.time() - t0:.0f}s", GREEN)
     comp = " or ".join(COMP_NAME[c] for c in app.comps())
@@ -1697,14 +1708,18 @@ def offer_reboot():
     note("couldn't reboot from here: run `sudo reboot`", B)
 
 
+def shell_pids():
+    qml = f"{CONF}/saltator/bar/shell.qml"
+    out = run(["quickshell", "list", "-p", qml]).stdout if shutil.which("quickshell") else ""
+    return [int(p) for p in re.findall(r"Process ID:\s*(\d+)", out)]
+
+
 def stop_shell():
-    for qml in (f"{CONF}/saltator/bar/shell.qml",):
-        out = run(["quickshell", "list", "-p", qml]).stdout if shutil.which("quickshell") else ""
-        for pid in re.findall(r"Process ID:\s*(\d+)", out):
-            try:
-                os.kill(int(pid), signal.SIGTERM)
-            except OSError:
-                pass
+    for pid in shell_pids():
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
 
 
 def do_uninstall(app, keep_settings=True):

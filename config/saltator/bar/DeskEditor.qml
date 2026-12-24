@@ -32,7 +32,16 @@ PanelWindow {
     property string brush: ""           // "" / "erase" / "restore": painting on the selected card
     property int brushR: 14
     property bool tilt: false           // the selected card's four corners can be pulled (perspective)
-    onSelectedChanged: { brush = ""; kinds = false; tilt = false; }
+    property bool custom: false         // the customise bar is open (erase / picture go back to it)
+    property bool backing: false        // the bar for the picture behind the selected card is open
+    onSelectedChanged: { brush = ""; kinds = false; tilt = false; backing = false; custom = false; }
+    // back from the file dialog: same card, same bar
+    Component.onCompleted: if (Theme.deskPickOut === modelData.name) {
+        Theme.deskPickOut = "";
+        selected = Theme.deskPick;
+        custom = true;
+        backing = true;
+    }
     function turn(id, d) {
         const w = ctx.inst(id);
         if (w) Theme.editDesk(id, { rot: Warp.deg((w.rot || 0) + d) });
@@ -142,6 +151,8 @@ PanelWindow {
                 if (ed.addCat) ed.addCat = "";
                 else if (ed.kinds) ed.kinds = false;
                 else if (ed.brush) ed.brush = "";
+                else if (ed.backing) ed.backing = false;
+                else if (ed.custom) { ed.custom = false; ed.tilt = false; }
                 else if (ed.tilt) ed.tilt = false;
                 else if (ed.selected) ed.selected = "";
                 else Theme.deskEdit = false;
@@ -547,7 +558,7 @@ PanelWindow {
         Frame {
             id: tools
             readonly property Item slot: { cards.count; return ed.selected ? ed.slotOf(ed.selected) : null; }
-            visible: !!slot && !!ed.sel && !ed.brush
+            visible: !!slot && !!ed.sel && !ed.brush && !ed.backing && !ed.custom
             x: slot ? Math.max(8, Math.min(ed.width - width - 8, slot.sx0 - 4)) : 0
             y: !slot ? 0 : slot.sy1 + 12 + height < bottomBar.y - 8 ? slot.sy1 + 12 : Math.max(8, slot.sy0 - 12 - height)
 
@@ -581,32 +592,9 @@ PanelWindow {
             }
             Block { text: "+"; onClicked: ed.scaleBy(ed.selected, 0.05) }
             Sep {}
-            Block { text: "↺"; onClicked: ed.turn(ed.selected, -15) }
-            Label {
-                raw: (tools.slot?.live.rot || 0) + "°"
-                color: Theme.c.fg
-                width: 46
-                horizontalAlignment: Text.AlignHCenter
-            }
-            Block { text: "↻"; onClicked: ed.turn(ed.selected, 15) }
-            Block { text: "tilt"; on: ed.tilt; onClicked: ed.tilt = !ed.tilt }
-            Block { visible: Warp.active(ed.sel); text: "straighten"; onClicked: { Theme.editDesk(ed.selected, { rot: 0, warp: null }); ed.tilt = false; } }
+            // turning, tilt, background, picture, frame, erasing: their own bar
+            Block { text: "customise"; onClicked: { ed.custom = true; ed.addCat = ""; ed.kinds = false; } }
             Sep {}
-            Label { raw: ed.sel?.bare || ed.sel?.key === "disc" ? "OPACITY" : "BACKGROUND" }
-            Meter {
-                anchors.verticalCenter: parent.verticalCenter
-                width: 90
-                height: 12
-                cells: 10
-                value: ed.sel?.opacity ?? 1
-                onMoved: v => Theme.editDesk(ed.selected, { opacity: v })
-            }
-            Sep {}
-            Block {
-                text: "frame"
-                on: ed.sel?.frame ?? true
-                onClicked: Theme.editDesk(ed.selected, { frame: !(ed.sel?.frame ?? true) })
-            }
             Block {
                 text: ed.sel?.out ? "this screen" : "all screens"
                 onClicked: Theme.editDesk(ed.selected, { out: ed.sel?.out ? "" : ed.modelData.name })
@@ -619,7 +607,6 @@ PanelWindow {
                     ed.commit(s.inst, (ed.width - s.bounds.x0 - s.bounds.x1) / 2, s.y, s.width, s.height);
                 }
             }
-            Block { text: "erase"; on: !!ed.sel?.erase?.length || !!ed.sel?.auto; onClicked: { ed.brush = "erase"; ed.addCat = ""; ed.kinds = false; } }
             Block { visible: ed.sel?.key === "clock"; text: "test"; on: Theme.clockTest; onClicked: Theme.clockTest = !Theme.clockTest }
             Block { text: "front"; onClicked: ed.toFront(ed.selected) }
             Block { text: "back"; onClicked: ed.toBack(ed.selected) }
@@ -627,7 +614,7 @@ PanelWindow {
                 text: "reset"
                 onClicked: {
                     const info = Theme.deskInfo(ed.sel.key);
-                    Theme.editDesk(ed.selected, { w: info.w, h: info.h || 0, scale: 1, rot: 0, warp: null, opacity: 1, frame: ed.sel.bare ? false : info.preset?.frame ?? true });
+                    Theme.editDesk(ed.selected, { w: info.w, h: info.h || 0, scale: 1, rot: 0, warp: null, opacity: 1, bgFile: "", frame: ed.sel.bare ? false : info.preset?.frame ?? true });
                 }
             }
             Block {
@@ -653,6 +640,69 @@ PanelWindow {
                     }
                 }
             }
+        }
+        // customise: how the card looks, in the toolbar's place; picture and erase open their own bars from here
+        Frame {
+            visible: !!tools.slot && !!ed.sel && ed.custom && !ed.brush && !ed.backing
+            x: tools.slot ? Math.max(8, Math.min(ed.width - width - 8, tools.slot.sx0 - 4)) : 0
+            y: tools.y
+            Label { raw: "CUSTOMISE"; color: Theme.c.bright; font.letterSpacing: 1 }
+            Sep {}
+            Block { text: "↺"; onClicked: ed.turn(ed.selected, -15) }
+            Label {
+                raw: (tools.slot?.live.rot || 0) + "°"
+                color: Theme.c.fg
+                width: 46
+                horizontalAlignment: Text.AlignHCenter
+            }
+            Block { text: "↻"; onClicked: ed.turn(ed.selected, 15) }
+            Block { text: "tilt"; on: ed.tilt; onClicked: ed.tilt = !ed.tilt }
+            Block { visible: Warp.active(ed.sel); text: "straighten"; onClicked: { Theme.editDesk(ed.selected, { rot: 0, warp: null }); ed.tilt = false; } }
+            Sep {}
+            Label { raw: ed.sel?.bare || ed.sel?.key === "disc" || (ed.sel?.key === "cava" && !(ed.sel.frame ?? true)) ? "OPACITY" : "BACKGROUND" }
+            Meter {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 90
+                height: 12
+                cells: 10
+                value: ed.sel?.opacity ?? 1
+                onMoved: v => Theme.editDesk(ed.selected, { opacity: v })
+            }
+            Block { visible: Theme.canBack(ed.sel); text: "picture"; on: !!ed.sel?.bgFile; onClicked: { ed.backing = true; ed.addCat = ""; ed.kinds = false; ed.tilt = false; } }
+            Sep {}
+            Block {
+                text: "frame"
+                on: ed.sel?.frame ?? true
+                onClicked: Theme.editDesk(ed.selected, { frame: !(ed.sel?.frame ?? true) })
+            }
+            Block { text: "erase"; on: !!ed.sel?.erase?.length || !!ed.sel?.auto; onClicked: { ed.brush = "erase"; ed.addCat = ""; ed.kinds = false; } }
+            Sep {}
+            Block { text: "done"; on: true; onClicked: { ed.custom = false; ed.tilt = false; } }
+        }
+        // the picture behind the card: its bar takes the toolbar's place
+        Frame {
+            visible: !!tools.slot && ed.backing && Theme.canBack(ed.sel)
+            x: tools.slot ? Math.max(8, Math.min(ed.width - width - 8, tools.slot.sx0 - 4)) : 0
+            y: tools.y
+            Label { raw: "PICTURE" }
+            Block { text: ed.sel?.bgFile ? ed.sel.bgFile.split("/").pop() : "pick…"; width: Math.min(implicitWidth, 220); onClicked: Theme.pickImage(ed.selected, "bgFile", ed.modelData.name) }
+            Block { visible: !!ed.sel?.bgFile; text: "change"; onClicked: Theme.pickImage(ed.selected, "bgFile", ed.modelData.name) }
+            Block { visible: !!ed.sel?.bgFile; text: "remove"; onClicked: Theme.editDesk(ed.selected, { bgFile: "" }) }
+            Sep { visible: !!ed.sel?.bgFile }
+            Label { visible: !!ed.sel?.bgFile; raw: "DARKEN" }
+            Meter {
+                visible: !!ed.sel?.bgFile
+                anchors.verticalCenter: parent.verticalCenter
+                width: 110
+                height: 12
+                cells: 10
+                value: ed.sel?.bgDark ?? 0.55
+                onMoved: v => Theme.editDesk(ed.selected, { bgDark: v })
+            }
+            Sep { visible: allB.visible }
+            Block { id: allB; visible: !!ed.sel?.bgFile || Theme.deskList.some(w => !!w.bgFile); text: ed.sel?.bgFile ? "use on all cards" : "remove from all cards"; onClicked: Theme.backAll(ed.sel) }
+            Sep {}
+            Block { text: "done"; on: true; onClicked: ed.backing = false }
         }
         // the eraser's own toolbar, in the same place
         Frame {
@@ -937,13 +987,14 @@ PanelWindow {
                         required property var modelData
                         readonly property var kinds: Theme.deskVariants(modelData.key)
                         width: 360
-                        height: 38
+                        // kinds go in a second row, under the words
+                        height: kinds.length > 1 ? 62 : 38
                         color: addArea.containsMouse ? Theme.c.bg_alt : "transparent"
                         border.width: addArea.containsMouse ? 1 : 0
                         border.color: Theme.c.fg
                         Column {
                             x: 8
-                            anchors.verticalCenter: parent.verticalCenter
+                            y: 5
                             GradText {
                                 raw: "+ " + modelData.name.toLowerCase()
                                 font.family: Theme.font; font.pixelSize: 13; color: Theme.c.bright
@@ -962,9 +1013,9 @@ PanelWindow {
                         }
                         Row {
                             visible: addRow.kinds.length > 1
-                            anchors.right: parent.right
-                            anchors.rightMargin: 6
-                            anchors.verticalCenter: parent.verticalCenter
+                            x: 14
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 4
                             spacing: 2
                             Repeater {
                                 model: addRow.kinds.length > 1 ? addRow.kinds : []

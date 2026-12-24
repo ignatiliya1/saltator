@@ -10,7 +10,7 @@ PanelWindow {
     required property int barWidth
     screen: modelData
     visible: Theme.open === "notifs" && Theme.output === modelData.name
-    onVisibleChanged: if (visible) Notifs.unread = 0
+    onVisibleChanged: if (visible) { Notifs.unread = 0; Notifs.markSeen(null); }
 
     // next to the bar's right end; with a side bar, at the bottom beside it
     anchors.bottom: !Theme.top
@@ -32,6 +32,7 @@ PanelWindow {
     Rectangle {
         anchors.fill: parent
         color: Theme.c.outer
+        radius: Theme.round
         focus: true
         Keys.onEscapePressed: Theme.open = ""
 
@@ -39,8 +40,9 @@ PanelWindow {
             anchors.fill: parent
             anchors.margins: 2
             color: Theme.c.bg
+            radius: Math.max(0, Theme.round - 2)
             border.width: 2
-            border.color: Theme.c.fg
+            border.color: Theme.line
 
             Item {
                 id: head

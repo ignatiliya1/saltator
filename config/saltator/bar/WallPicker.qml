@@ -173,13 +173,15 @@ PanelWindow {
     Rectangle {
         anchors.fill: parent
         color: Theme.c.outer
+        radius: Theme.round
 
         Rectangle {
             anchors.fill: parent
             anchors.margins: 2
             color: Theme.c.bg
+            radius: Math.max(0, Theme.round - 2)
             border.width: 2
-            border.color: Theme.c.fg
+            border.color: Theme.line
 
             // top bar: title, category tabs, position in the list
             Item {
@@ -320,6 +322,7 @@ PanelWindow {
                             width: (side.width - 18) / 4; height: 28
                             // selected chip takes the palette's own color
                             color: sel ? (modelData.c ?? picker.autoRamp[2]) : chipArea.containsMouse ? Theme.c.bg_alt : "transparent"
+                            radius: Theme.roundS
                             border.width: 1
                             border.color: sel ? color : chipArea.containsMouse ? Theme.c.fg : Theme.c.dim
                             Row {

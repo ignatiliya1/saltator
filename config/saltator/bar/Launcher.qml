@@ -170,11 +170,11 @@ PanelWindow {
 
     // the bar runs with QT_QUICK_BACKEND=software (saltator bar_start); keep that out of launched apps,
     // Qt Quick apps like Swiftify lose their shader-drawn icons/artwork under it
-    function clean(cmd) { return ["env", "-u", "QT_QUICK_BACKEND"].concat(cmd); }
+    function clean(cmd) { return ["env", "-u", "QT_QUICK_BACKEND", "-u", "MALLOC_CONF"].concat(cmd); }
 
     function launch(entry) {
         Theme.bumpLaunch(entry.id);
-        if (entry.runInTerminal) Quickshell.execDetached(clean(["foot"].concat(entry.command)));
+        if (entry.runInTerminal) Quickshell.execDetached(clean(Theme.inTerm(entry.command)));
         else Quickshell.execDetached({ command: clean(entry.command), workingDirectory: entry.workingDirectory });
     }
 
@@ -354,13 +354,15 @@ PanelWindow {
         anchors.fill: parent
         implicitHeight: body.implicitHeight + 32
         color: Theme.c.outer
+        radius: Theme.round
 
         Rectangle {
             anchors.fill: parent
             anchors.margins: 2
             color: Theme.c.bg
+            radius: Math.max(0, Theme.round - 2)
             border.width: 2
-            border.color: Theme.c.fg
+            border.color: Theme.line
 
             Column {
                 id: body
@@ -444,6 +446,7 @@ PanelWindow {
 
                     delegate: Rectangle {
                         id: row
+                        radius: Theme.roundS
                         required property var modelData
                         required property int index
                         readonly property bool current: index === win.sel
@@ -465,20 +468,27 @@ PanelWindow {
                             implicitSize: 24
                             source: visible ? Quickshell.iconPath(row.modelData.icon, "application-x-executable") : ""
                         }
+                        // the picked row is filled with the icons' main color: a dark tile keeps them readable
+                        Rectangle {
+                            visible: row.current && row.showIcon && row.iconStyle === "tinted"
+                            x: 7
+                            width: 32; height: 32
+                            anchors.verticalCenter: parent.verticalCenter
+                            radius: Math.min(9, Theme.roundS)
+                            color: Theme.c.bg
+                        }
                         TintIcon {
                             visible: row.showIcon && row.iconStyle === "tinted"
                             x: 10
                             anchors.verticalCenter: parent.verticalCenter
-                            size: 24
+                            size: 26
                             source: visible ? (row.modelData.icon || "application-x-executable") : ""
-                            color: row.current ? Theme.c.bg : Theme.c.fg
-                            shade: row.current ? Theme.c.bg_alt : Theme.c.dim
                         }
                         // letters style: initials in a bordered square, same blocks as the rest of the bar
                         Rectangle {
                             visible: row.modelData.kind === "app" && row.iconStyle === "letters"
                             x: 10
-                            width: 26; height: 26
+                            width: 26; height: 26; radius: Math.min(8, Theme.roundS)
                             anchors.verticalCenter: parent.verticalCenter
                             color: "transparent"
                             border.width: 1
@@ -502,7 +512,7 @@ PanelWindow {
                         Rectangle {
                             visible: !!row.modelData.swatch
                             x: 10
-                            width: 26; height: 26
+                            width: 26; height: 26; radius: Math.min(8, Theme.roundS)
                             anchors.verticalCenter: parent.verticalCenter
                             color: row.modelData.swatch ?? "transparent"
                             border.width: 1

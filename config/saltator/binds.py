@@ -18,6 +18,7 @@ config.saltator.toml (`saltator on` copies that one over config.toml), and also 
 import json
 import os
 import re
+import subprocess
 import sys
 import tomllib
 
@@ -45,9 +46,10 @@ LABELS = {
     "spawn saltator cava bands": "visualizer (bands)",
     "spawn saltator bright -5": "brightness down", "spawn saltator bright +5": "brightness up",
     "spawn playerctl play-pause": "play / pause", "spawn playerctl next": "next track",
-    "spawn playerctl previous": "previous track", "spawn foot": "terminal",
+    "spawn playerctl previous": "previous track", "spawn foot": "terminal", "spawn saltator term": "terminal",
     "spawn xdg-open https://": "browser", "window-close": "close window",
-    "overview-toggle": "overview", "session-quit": "log out",
+    "overview-toggle": "overview", "spawn saltator overview": "overview with window pictures",
+    "spawn saltator audio next": "next sound output", "spawn saltator welcome": "start guide", "session-quit": "log out",
     "shortcuts-inhibit-toggle": "pass all keys to the app",
     "window-toggle-floating": "float / tile window", "window-toggle-maximize-to-edges": "maximize window",
     "workspace-set-layout toggle": "switch tiling layout",
@@ -344,6 +346,8 @@ def main():
         fresh, old = binds(read(FILES[1])), binds(read(a[1]))
         on = {(norm(b[1]), b[2]) for b in fresh if not b[3]}
         for _, key, act, off, _ in old:
+            if act == "spawn foot":
+                act = "spawn saltator term"     # what the terminal key runs since 0.1.9 (foot until another is picked)
             if (norm(key), act) in on and not off:
                 continue
             now = [b for b in fresh if b[2] == act and not b[3]]
@@ -363,13 +367,16 @@ def main():
             for k, new in j["rebind"].items():
                 orig, action = k.split("\t", 1)
                 if not any(b[1] == new and b[2] == action and not b[3] for b in binds(lines)):
-                    move(lines, [orig], action, new, True)
+                    if move(lines, [orig], action, new, True) == "missing" and action == "spawn foot":
+                        move(lines, [orig], "spawn saltator term", new, True)   # what it's called since 0.1.9
             for c in j["custom"]:
                 add_custom(lines, c["key"], c["cmd"], True)
             for path, value in j["input"].items():
                 set_input(lines, path, value)
             return None
         each(replay)
+        # the monitors set in settings > Monitors
+        subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "syscfg.py"), "apply"])
         return
     else:
         sys.exit(__doc__)

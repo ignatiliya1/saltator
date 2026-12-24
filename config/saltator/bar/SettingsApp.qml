@@ -21,20 +21,31 @@ FloatingWindow {
 
     // closed by the compositor (Mod+Q etc.): drop the loader after this handler returns
     onVisibleChanged: if (!visible) Qt.callLater(() => Theme.settingsOpen = false)
-    Component.onCompleted: { listProc.running = true; kbList.running = true; root.forceActiveFocus(); }
+    Component.onCompleted: { listProc.running = true; kbList.running = true; sysList.running = true; openTab(); root.forceActiveFocus(); }
 
     readonly property var pages: [
-        { id: "bar", name: "Bar" },
-        { id: "desktop", name: "Desktop widgets" },
-        { id: "wallpaper", name: "Wallpaper & colors" },
+        { id: "wallpaper", name: "Wallpaper & colors", group: "look" },
+        { id: "look", name: "Style & fonts" },
+        { id: "bar", name: "Bar", group: "desktop" },
+        { id: "dock", name: "Dock" },
+        { id: "desktop", name: "Widgets" },
         { id: "launcher", name: "Launcher" },
         { id: "lock", name: "Lock & idle" },
         { id: "notifs", name: "Notifications" },
-        { id: "keys", name: "Keybinds" },
+        { id: "monitors", name: "Monitors", group: "devices" },
         { id: "input", name: "Mouse & keyboard" },
+        { id: "keys", name: "Keybinds" },
+        { id: "system", name: "Apps & games", group: "system" },
         { id: "fun", name: "Fun" },
         { id: "about", name: "About" },
     ]
+    property var tabs: ({})         // page id -> the tab last picked there
+    property string tip: ""         // what the setting under the mouse does, for the line at the bottom
+    property var tipOf: null
+    function point(row, on) {
+        if (on) { tipOf = row; tip = row.desc; }
+        else if (tipOf === row) { tipOf = null; tip = ""; }
+    }
     property string dragName: ""   // layout editor chip being dragged (drawn as the ghost)
     property string catOpen: ""    // launcher category whose "add apps" list is showing
     // installed apps for the category editor, one per name + command (same as the launcher)
@@ -47,9 +58,16 @@ FloatingWindow {
             return seen[k] = true;
         }).sort((a, b) => a.name.localeCompare(b.name));
     }
-    readonly property string page: Theme.settingsPage === "idle" ? "lock" : pages.some(p => p.id === Theme.settingsPage) ? Theme.settingsPage : "bar"
+    readonly property string page: Theme.settingsPage === "idle" ? "lock" : Theme.settingsPage === "game" ? "system" : pages.some(p => p.id === Theme.settingsPage) ? Theme.settingsPage : "bar"
     // the keys / input pages show the config as it is now (it may have been edited elsewhere)
-    onPageChanged: if (page === "keys" || page === "input") { inpLocal = {}; kbList.running = true; }
+    onPageChanged: if (["monitors", "look", "system"].includes(page)) { sysErr = ""; sysList.running = true; }
+        else if (page === "keys" || page === "input") { inpLocal = {}; kbList.running = true; }
+    // "idle" and "game" were pages of their own once
+    function openTab() {
+        const t = ({ idle: ["lock", "When idle"], game: ["system", "Games"] })[Theme.settingsPage];
+        if (t) tabs = Object.assign({}, tabs, { [t[0]]: t[1] });
+    }
+    Connections { target: Theme; function onSettingsPageChanged() { app.openTab(); } }
     // sidebar search: every page shows at once, cut down to the rows whose words match
     property string query: ""
     function match(str) {
@@ -184,6 +202,91 @@ FloatingWindow {
         onTriggered: { for (const k in app.inPending) app.kbCall(["input", k, JSON.stringify(app.inPending[k])]); app.inPending = {}; }
     }
 
+    // ---- monitors, autostart, default apps, fonts, cursor: ~/.config/saltator/syscfg.py does the work
+    function focusBack() { root.forceActiveFocus(); }
+    readonly property string sysPy: Theme.home + "/.config/saltator/syscfg.py"
+    property var sys: null          // syscfg.py list
+    property string sysErr: ""
+    property var sysQueue: []
+    property var sysNow: []
+    Process {
+        id: sysList
+        command: ["python3", "-I", app.sysPy, "list"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try { app.sys = JSON.parse(text); } catch (e) { return; }
+                if (!app.monDirty) app.monReset();
+            }
+        }
+    }
+    Process {
+        id: sysRun
+        stdout: StdioCollector {
+            onStreamFinished: {
+                let r = {};
+                try { r = JSON.parse(text); } catch (e) { r = { error: "that didn't work" }; }
+                app.sysErr = r.error ?? "";
+                const what = app.sysNow[0];
+                // out of the way: MonitorAsk.qml asks on every monitor, then this window comes back
+                if (what === "try" && !r.error) { Theme.monLeft = 14; Qt.callLater(() => Theme.settingsOpen = false); return; }
+                sysAgain.restart();
+                app.sysNext();
+            }
+        }
+    }
+    Timer { id: sysAgain; interval: 250; onTriggered: if (sysRun.running || app.sysQueue.length) restart(); else sysList.running = true; }
+    function sysCall(args) { sysQueue = sysQueue.concat([args.map(String)]); sysNext(); }
+    function sysNext() {
+        if (sysRun.running || !sysQueue.length) return;
+        sysNow = sysQueue[0];
+        sysQueue = sysQueue.slice(1);
+        sysRun.command = ["python3", "-I", sysPy].concat(sysNow);
+        sysRun.running = true;
+    }
+    readonly property bool sysUmb: !sys || sys.compositor === "umbriel"
+    readonly property var look: sys?.look ?? ({ fonts: [], app: ["", 11], mono: ["", 11], textscale: 1, icons: [], icon: "", cursors: [], cursor: "", canFollow: false, cursorSize: 24 })
+    readonly property var allFonts: look.fonts.map(f => ({ v: f.name, n: f.name, font: f.name }))
+    readonly property var monoFonts: look.fonts.filter(f => f.mono).map(f => ({ v: f.name, n: f.name, font: f.name }))
+
+    // the monitors as arranged on the page; nothing happens until "try it"
+    property var mons: []
+    property string monSel: ""
+    property bool monDirty: false
+    readonly property var mon: mons.find(m => m.name === monSel) ?? null
+    function monSize(m) {
+        const turned = /90|270/.test(m.transform);
+        return Object.assign({}, m, { lw: Math.round((turned ? m.h : m.w) / m.scale), lh: Math.round((turned ? m.w : m.h) / m.scale) });
+    }
+    function monReset() {
+        mons = (sys?.monitors ?? []).map(monSize);
+        monDirty = false;
+        if (!mons.some(m => m.name === monSel)) monSel = mons[0]?.name ?? "";
+    }
+    // top left of everything = 0,0
+    function monSet(list) {
+        const on = list.filter(m => m.enabled);
+        const x = Math.min(...on.map(m => m.x)), y = Math.min(...on.map(m => m.y));
+        mons = list.map(m => m.enabled ? Object.assign({}, m, { x: m.x - x, y: m.y - y }) : m);
+        monDirty = true;
+    }
+    function monEdit(name, patch) {
+        const was = mons.find(m => m.name === name), now = monSize(Object.assign({}, was, patch));
+        const rest = mons.filter(m => m.enabled && m.name !== name);
+        if (now.enabled && !was.enabled) {     // back on: to the right of the others
+            now.x = Math.max(0, ...rest.map(m => m.x + m.lw));
+            now.y = 0;
+        }
+        const dw = now.lw - was.lw, dh = now.lh - was.lh;
+        monSet(mons.map(m => m.name === name ? now
+            // grew or shrank: the ones past it move along
+            : now.enabled && was.enabled ? Object.assign({}, m, { x: m.x >= was.x + was.lw ? m.x + dw : m.x, y: m.y >= was.y + was.lh ? m.y + dh : m.y }) : m));
+    }
+    function monMove(name, x, y) { monSet(mons.map(m => m.name === name ? Object.assign({}, m, { x: x, y: y }) : m)); }
+    function monTry() {
+        sysCall(["try", JSON.stringify(mons.map(m => ({ name: m.name, enabled: m.enabled, w: m.w, h: m.h, mhz: m.mhz, scale: m.scale, transform: m.transform, vrr: m.vrr, x: m.x, y: m.y })))]);
+    }
+    function hz(mhz) { return Math.round(mhz / 10) / 100 + " Hz"; }
+
     // keycode -> Umbriel key name: the physical key, so Shift+1 is "Shift+1" (not "!") on any layout
     // (Wayland keycodes = evdev + 8)
     readonly property var keyCodes: {
@@ -254,24 +357,31 @@ FloatingWindow {
         visible: !app.query
         width: parent ? parent.width : 0
         wrapMode: Text.WordWrap
+        topPadding: 4
+        bottomPadding: 8
         font.family: Theme.font
         font.pixelSize: 13
         color: Theme.c.dim
     }
 
-    // one setting: name + description on the left, its control on the right
+    // one setting: its name on the left, its control on the right. what it does shows in the line at the bottom while the
+    // mouse is on it; `keep` has it under the name all the time (when it says how things are, not what they do)
     component SettingRow: Rectangle {
         id: row
         property string title
         property string desc
+        property bool keep: false
         default property alias control: ctl.data
         // extra words the search finds this row by
         property string tags: ""
         readonly property bool matched: !app.query || app.match(title + " " + desc + " " + tags + " " + Theme.tr(title) + " " + Theme.tr(desc))
         visible: matched
         width: parent ? parent.width : 0
-        height: Math.max(46, texts.implicitHeight + 18)
-        color: Theme.c.bg_alt
+        height: Math.max(44, texts.implicitHeight + 18)
+        color: rowHover.hovered ? Qt.tint(Theme.c.bg_alt, Qt.alpha(Theme.c.fg, 0.07)) : Theme.c.bg_alt
+        radius: Theme.roundS
+        HoverHandler { id: rowHover; onHoveredChanged: app.point(row, hovered) }
+        onDescChanged: if (rowHover.hovered) app.point(row, true)
 
         Column {
             id: texts
@@ -281,9 +391,9 @@ FloatingWindow {
             anchors.rightMargin: 14
             anchors.verticalCenter: parent.verticalCenter
             spacing: 2
-            GradText { raw: row.title; font.family: Theme.font; font.pixelSize: 13; color: Theme.c.bright }
+            GradText { width: parent.width; elide: Text.ElideRight; raw: row.title; font.family: Theme.font; font.pixelSize: 13; color: Theme.c.bright }
             GradText {
-                visible: !!row.desc
+                visible: row.keep && !!row.desc
                 width: parent.width
                 wrapMode: Text.WordWrap
                 raw: row.desc
@@ -293,9 +403,11 @@ FloatingWindow {
         Row {
             id: ctl
             anchors.right: parent.right
-            anchors.rightMargin: 12
+            anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 4
+            spacing: 6
+            // plain blocks here are buttons
+            Component.onCompleted: { for (const c of children) if (c.raised === false) { c.raised = true; c.height = 28; c.pad = 12; } }
         }
     }
 
@@ -310,7 +422,26 @@ FloatingWindow {
         }
         visible: app.query ? hits : app.page === pid
         width: parent.width
-        spacing: 8
+        spacing: 2
+        readonly property var tabs: { const out = []; for (const c of children) if (c.isSect && !c.off && !c.last) out.push(c.title); for (const c of children) if (c.isSect && !c.off && c.last) out.push(c.title); return out; }
+        readonly property string tab: tabs.includes(app.tabs[pid]) ? app.tabs[pid] : tabs[0] ?? ""
+        Flow {
+            visible: !app.query && pg.tabs.length > 1
+            width: parent.width
+            spacing: 4
+            bottomPadding: 14
+            Repeater {
+                model: pg.tabs
+                Block {
+                    required property string modelData
+                    height: 28; pad: 12
+                    text: modelData
+                    on: pg.tab === modelData
+                    dimmed: !on
+                    onClicked: { app.tabs = Object.assign({}, app.tabs, { [pg.pid]: modelData }); scroll.contentY = 0; }
+                }
+            }
+        }
         // page name above its results while searching; click to go there
         Block {
             visible: !!app.query
@@ -326,6 +457,7 @@ FloatingWindow {
     // the dock's pinned apps: click one to pick it, then move / remove it or swap it for another app
     component DockApps: Rectangle {
         id: dab
+        radius: Theme.roundS
         visible: !app.query || "dock apps pinned".includes(app.query.toLowerCase())
         property string picked: ""
         readonly property var pins: Theme.dockPins
@@ -417,6 +549,7 @@ FloatingWindow {
         }
     }
     component CategoryBox: Rectangle {
+        radius: Theme.roundS
         visible: !app.query
         id: box
         required property var modelData
@@ -521,49 +654,24 @@ FloatingWindow {
     }
 
     // segmented choice bound to a settings key
-    component Choice: Row {
-        id: choice
+    component Choice: Seg {
         property string key
-        property var options: []
-        property var labels: options
         property var fallback: options[0]
-        spacing: 4
-        Repeater {
-            model: choice.options.length
-            Block {
-                required property int index
-                text: String(choice.labels[index])
-                on: (Theme.settings[choice.key] ?? choice.fallback) === choice.options[index]
-                onClicked: Theme.set(choice.key, choice.options[index])
-            }
-        }
+        value: Theme.settings[key] ?? fallback
+        onChosen: v => Theme.set(key, v)
     }
     // a choice / switch bound to an Umbriel input setting (binds.py), e.g. path "mouse.accel_profile"
-    component InChoice: Row {
-        id: inc
+    component InChoice: Seg {
         property string path
-        property var options: []
-        property var labels: options
         property var fallback: options[0]
-        spacing: 4
-        Repeater {
-            model: inc.options.length
-            Block {
-                required property int index
-                text: String(inc.labels[index])
-                on: app.inVal(inc.path, inc.fallback) === inc.options[index]
-                onClicked: app.setInput(inc.path, inc.options[index])
-            }
-        }
+        value: app.inVal(path, fallback)
+        onChosen: v => app.setInput(path, v)
     }
-    component InToggle: Block {
+    component InToggle: Switch {
         property string path
         property bool fallback: false
-        readonly property bool value: app.inVal(path, fallback)
-        width: 56
-        text: value ? "ON" : "OFF"
-        on: value
-        onClicked: app.setInput(path, !value)
+        on: app.inVal(path, fallback)
+        onClicked: app.setInput(path, !on)
     }
     // pointer speed -1..1 as a 20-cell meter
     component InSpeed: Row {
@@ -579,7 +687,7 @@ FloatingWindow {
             font.family: Theme.font; font.pixelSize: 13; color: Theme.c.bright
         }
         Rectangle {
-            width: 228; height: 22
+            width: 228; height: 22; radius: Math.min(11, Theme.roundS)
             anchors.verticalCenter: parent.verticalCenter
             color: Theme.c.bg
             Meter {
@@ -606,6 +714,7 @@ FloatingWindow {
         width: parent ? parent.width : 0
         height: 34
         color: Theme.c.bg_alt
+        radius: Theme.roundS
 
         GradText {
             x: 14
@@ -652,6 +761,7 @@ FloatingWindow {
         property string unit: ""
         readonly property real v: Theme.settings[key] ?? fallback
         spacing: 4
+        Block { visible: rng.v !== rng.fallback; anchors.verticalCenter: parent.verticalCenter; text: "reset"; dimmed: true; onClicked: Theme.set(rng.key, rng.fallback) }
         GradText {
             width: 44
             anchors.verticalCenter: parent.verticalCenter
@@ -660,7 +770,7 @@ FloatingWindow {
             font.family: Theme.font; font.pixelSize: 13; color: Theme.c.bright
         }
         Rectangle {
-            width: 228; height: 22
+            width: 228; height: 22; radius: Math.min(11, Theme.roundS)
             anchors.verticalCenter: parent.verticalCenter
             color: Theme.c.bg
             Meter {
@@ -674,16 +784,12 @@ FloatingWindow {
                 }
             }
         }
-        Block { text: "reset"; dimmed: true; onClicked: Theme.set(rng.key, rng.fallback) }
     }
-    component Toggle: Block {
+    component Toggle: Switch {
         property string key
         property bool fallback: true
-        readonly property bool value: Theme.settings[key] ?? fallback
-        width: 56
-        text: value ? "ON" : "OFF"
-        on: value
-        onClicked: Theme.set(key, !value)
+        on: Theme.settings[key] ?? fallback
+        onClicked: Theme.set(key, !on)
     }
 
     // a widget in the layout editor; placed = sitting in a zone (inverted)
@@ -696,6 +802,7 @@ FloatingWindow {
         readonly property bool dragging: !!editor && editor.dragKey === chipKey
         implicitWidth: chipText.implicitWidth + 24
         implicitHeight: 28
+        radius: Math.min(14, Theme.roundS)
         color: placed ? Theme.c.fg : "transparent"
         border.width: placed ? 0 : 1
         border.color: chipArea.containsMouse ? Theme.c.bright : Theme.c.dim
@@ -754,6 +861,7 @@ FloatingWindow {
         property var keys: []
         property alias flow: flow
         implicitHeight: Math.max(96, flow.implicitHeight + 40)
+        radius: Theme.roundS
         color: Theme.c.bg_alt
         readonly property bool hot: !!editor && editor.hover === name
         border.width: hot ? 2 : 1
@@ -900,8 +1008,9 @@ FloatingWindow {
         Rectangle {
             anchors.fill: parent
             color: Theme.c.bg
+            radius: Theme.settings.round_windows === false ? 0 : Theme.round
             border.width: 2
-            border.color: Theme.c.fg
+            border.color: Theme.line
 
             // sidebar
             Rectangle {
@@ -910,8 +1019,10 @@ FloatingWindow {
                 width: 220
                 height: parent.height - 4
                 color: Theme.c.outer
+                radius: Math.max(0, parent.radius - 2)
 
                 Column {
+                    id: sideTop
                     x: 14; y: 16
                     width: parent.width - 28
                     spacing: 4
@@ -937,11 +1048,7 @@ FloatingWindow {
                         }
                         Timer { id: tapReset; interval: 2500; onTriggered: settingsTitle.taps = 0 }
                     }
-                    GradText {
-                        raw: "saltator · changes apply live"
-                        font.family: Theme.font; font.pixelSize: 13; color: Theme.c.dim
-                    }
-                    Item { width: 1; height: 10 }
+                    Item { width: 1; height: 6 }
                     Field {
                         id: search
                         width: parent.width
@@ -951,29 +1058,79 @@ FloatingWindow {
                         onEscaped: { if (text) clear(); else root.forceActiveFocus(); }
                         onAccepted: root.forceActiveFocus()
                     }
-                    Item { width: 1; height: 8 }
-
-                    Repeater {
-                        model: app.pages
-                        Block {
-                            required property var modelData
-                            width: parent.width
-                            height: 30
-                            pad: 12
-                            text: modelData.name
-                            on: app.page === modelData.id
-                            onClicked: { Theme.settingsPage = modelData.id; search.clear(); scroll.contentY = 0; }
+                }
+                Flickable {
+                    x: 14
+                    anchors.top: sideTop.bottom
+                    anchors.topMargin: 4
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 10
+                    width: parent.width - 28
+                    contentHeight: sideCol.implicitHeight
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    Column {
+                        id: sideCol
+                        width: parent.width
+                        spacing: 1
+                        Repeater {
+                            model: app.pages
+                            Column {
+                                id: entry
+                                required property var modelData
+                                width: parent.width
+                                GradText {
+                                    visible: !!entry.modelData.group
+                                    x: 10
+                                    height: 28
+                                    verticalAlignment: Text.AlignBottom
+                                    bottomPadding: 4
+                                    raw: entry.modelData.group ?? ""
+                                    font.family: Theme.font; font.pixelSize: 13; color: Theme.c.dim
+                                }
+                                Block {
+                                    width: parent.width
+                                    height: 28
+                                    pad: 10
+                                    text: entry.modelData.name
+                                    on: !app.query && app.page === entry.modelData.id
+                                    onClicked: { Theme.settingsPage = entry.modelData.id; search.clear(); scroll.contentY = 0; }
+                                }
+                            }
                         }
                     }
                 }
-                Block {
-                    x: 14
-                    anchors.bottom: parent.bottom
-                    anchors.bottomMargin: 14
-                    width: parent.width - 28
-                    text: "close  (esc)"
-                    onClicked: Theme.settingsOpen = false
+            }
+
+            // what the setting under the mouse does
+            Item {
+                id: tipBar
+                anchors.left: side.right
+                anchors.right: closeBtn.left
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 2
+                height: 48
+                Rectangle { x: 24; width: tipBar.parent.width - side.width - 52; height: 1; color: Theme.c.bg_alt }
+                GradText {
+                    x: 24
+                    width: parent.width - 36
+                    anchors.verticalCenter: parent.verticalCenter
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    raw: app.tip || "point at a setting to see what it does. changes apply at once."
+                    font.family: Theme.font; font.pixelSize: 13; color: app.tip ? Theme.c.fg : Theme.c.dim
                 }
+            }
+            Block {
+                id: closeBtn
+                anchors.right: parent.right
+                anchors.rightMargin: 24
+                anchors.verticalCenter: tipBar.verticalCenter
+                pad: 12
+                text: "close  (esc)"
+                dimmed: true
+                onClicked: Theme.settingsOpen = false
             }
 
             Flickable {
@@ -981,7 +1138,7 @@ FloatingWindow {
                 anchors.left: side.right
                 anchors.right: parent.right
                 anchors.top: parent.top
-                anchors.bottom: parent.bottom
+                anchors.bottom: tipBar.top
                 anchors.margins: 2
                 contentHeight: pageCol.implicitHeight + 48
                 clip: true
@@ -1000,7 +1157,7 @@ FloatingWindow {
                     }
                     Item { width: 1; height: 6 }
                     GradText {
-                        visible: !!app.query && !pBar.hits && !pDesk.hits && !pWall.hits && !pLaunch.hits && !pLock.hits && !pNotif.hits && !pKeys.hits && !pInput.hits && !pFun.hits && !pAbout.hits
+                        visible: !!app.query && ![...pageCol.children].some(c => c.hits === true)
                         raw: "nothing matches \"" + app.query + "\""
                         font.family: Theme.font; font.pixelSize: 13; color: Theme.c.dim
                     }
@@ -1009,73 +1166,68 @@ FloatingWindow {
                     Page {
                         id: pBar
                         pid: "bar"
-
-                        Heading { raw: "WIDGETS" }
-                        LayoutEditor {
-                            kind: "bar_layout"
-                            zones: Theme.barZones
-                            catalog: Theme.barWidgets
-                        }
-
-                        Item { width: 1; height: 8 }
-                        Heading { raw: "LOOK" }
-                        SettingRow {
-                            title: "Position"; desc: "screen edge the bar sits on; on left / right widgets stack top to bottom"
-                            tags: "side vertical left right top bottom edge"
-                            Choice { key: "bar_position"; options: ["bottom", "top", "left", "right"] }
-                        }
-                        SettingRow {
-                            title: "Monitors"; desc: "show the bar on every monitor, or only on one"
-                            tags: "screen output display monitor second both"
-                            Choice {
-                                key: "bar_output"
-                                options: ["all"].concat(Quickshell.screens.map(s => s.name))
-                                // output names (DP-1, HDMI-A-1 ...)
-                                labels: [Quickshell.screens.length === 2 ? "both" : "all"].concat(Quickshell.screens.map(s => s.name))
-                                fallback: "all"
+                        Sect {
+                            host: app; title: "Widgets"
+                            LayoutEditor {
+                                kind: "bar_layout"
+                                zones: Theme.barZones
+                                catalog: Theme.barWidgets
                             }
                         }
-                        SettingRow {
-                            title: "Shape"; desc: "one strip, a box per zone (islands), or a box per widget (pills); the wallpaper shows between boxes"
-                            tags: "modular islands pills blocks segments style"
-                            Choice { key: "bar_style"; options: ["strip", "islands", "pills"]; fallback: "strip" }
-                        }
-                        SettingRow {
-                            title: "Length"; desc: "share of the screen edge (a side bar grows if its widgets need more)"
-                            tags: "width size"
-                            Choice { key: "bar_width"; options: ["narrow", "normal", "full"]; fallback: "normal" }
-                        }
-                        SettingRow {
-                            title: "Gap"; desc: "docked to the edge, or lifted off it by a small gap"
-                            tags: "floating docked style"
-                            Choice { key: "bar_floating"; options: [false, true]; labels: ["docked", "floating"] }
-                        }
-                        Item { width: 1; height: 8 }
-                        Heading { raw: "CLOCK & MEDIA" }
-                        SettingRow {
-                            title: "Date format"
-                            desc: "Date widget, e.g. " + Theme.fmt(new Date(), Theme.settings.date_format || "dd.MM.yyyy")
-                            Choice {
-                                key: "date_format"
-                                options: ["dd.MM.yyyy", "ddd d MMM", "yyyy-MM-dd", "d MMMM"]
-                                labels: ["30.11.2026", "Mon 30 Nov", "ISO", "30 November"]
+                        Sect {
+                            host: app; title: "Place & shape"
+                            SettingRow {
+                                title: "Position"; desc: "screen edge the bar sits on; on left / right widgets stack top to bottom"
+                                tags: "side vertical left right top bottom edge"
+                                Choice { key: "bar_position"; options: ["bottom", "top", "left", "right"] }
+                            }
+                            SettingRow {
+                                visible: matched && Quickshell.screens.length > 1
+                                title: "Monitors"; desc: "show the bar on every monitor, or only on one"
+                                tags: "screen output display monitor second both"
+                                Choice {
+                                    key: "bar_output"
+                                    options: ["all"].concat(Quickshell.screens.map(s => s.name))
+                                    // output names (DP-1, HDMI-A-1 ...)
+                                    labels: [Quickshell.screens.length === 2 ? "both" : "all"].concat(Quickshell.screens.map(s => s.name))
+                                    fallback: "all"
+                                }
+                            }
+                            SettingRow {
+                                title: "Shape"; desc: "one strip, a box per zone (islands), or a box per widget (pills); the wallpaper shows between boxes. chips = filled boxes with icons on one strip"
+                                tags: "modular islands pills blocks segments style"
+                                Choice { key: "bar_style"; options: ["strip", "islands", "pills", "chips"]; fallback: "chips" }
+                            }
+                            SettingRow {
+                                title: "Length"; desc: "share of the screen edge (a side bar grows if its widgets need more)"
+                                tags: "width size"
+                                Choice { key: "bar_width"; options: ["narrow", "normal", "full"]; fallback: "normal" }
+                            }
+                            SettingRow {
+                                title: "Gap"; desc: "docked to the edge, or lifted off it by a small gap"
+                                tags: "floating docked style"
+                                Choice { key: "bar_floating"; options: [false, true]; labels: ["docked", "floating"] }
                             }
                         }
-                        SettingRow {
-                            title: "Seconds"; desc: "Clock widget shows seconds"
-                            Toggle { key: "clock_seconds"; fallback: false }
-                        }
-                        SettingRow {
-                            title: "Media in bar"; desc: "Media widget shows while something is playing (handy to pause without removing it)"
-                            Toggle { key: "show_media" }
-                        }
-                        SettingRow {
-                            title: "Text gradient"; desc: "text fades from the theme color to white (bar, widgets, popups)"
-                            Toggle { key: "text_gradient" }
-                        }
-                        SettingRow {
-                            title: "Bar gradient"; desc: "meters, progress and visualizer bars fade the same way"
-                            Toggle { key: "bar_gradient" }
+                        Sect {
+                            host: app; title: "Clock & media"
+                            SettingRow {
+                                title: "Date format"
+                                desc: "Date widget, e.g. " + Theme.fmt(new Date(), Theme.settings.date_format || "dd.MM.yyyy")
+                                Choice {
+                                    key: "date_format"
+                                    options: ["dd.MM.yyyy", "ddd d MMM", "yyyy-MM-dd", "d MMMM"]
+                                    labels: ["30.11.2026", "Mon 30 Nov", "ISO", "30 November"]
+                                }
+                            }
+                            SettingRow {
+                                title: "Seconds"; desc: "Clock widget shows seconds"
+                                Toggle { key: "clock_seconds"; fallback: false }
+                            }
+                            SettingRow {
+                                title: "Media in bar"; desc: "Media widget shows while something is playing (handy to pause without removing it)"
+                                Toggle { key: "show_media" }
+                            }
                         }
                     }
 
@@ -1088,16 +1240,16 @@ FloatingWindow {
                         Item { width: 1; height: 4 }
                         SettingRow {
                             title: "Edit widgets"; desc: "drag, resize, scale and add cards right on the desktop"
-                            Block { text: "EDIT"; on: true; onClicked: { Theme.settingsOpen = false; Theme.deskEdit = true; } }
+                            Block { text: "edit"; on: true; onClicked: { Theme.settingsOpen = false; Theme.deskEdit = true; } }
                         }
                         SettingRow {
                             title: "Snap to grid"; desc: "cards land on a 20px grid while you drag them (G in edit mode)"
                             Toggle { key: "desk_grid" }
                         }
                         SettingRow {
-                            title: "Placed"; desc: Theme.deskList.map(w => Theme.deskInfo(w.key).name.toLowerCase()).join(", ") || "nothing"
+                            title: "Placed"; keep: true; desc: Theme.deskList.map(w => Theme.deskInfo(w.key).name.toLowerCase()).join(", ") || "nothing"
                             Block {
-                                text: "RESET"
+                                text: "reset"
                                 onClicked: Theme.resetDesk()
                             }
                         }
@@ -1109,102 +1261,169 @@ FloatingWindow {
                     Page {
                         id: pWall
                         pid: "wallpaper"
-
-                        SettingRow {
-                            title: "Wallpaper style"; desc: "duotone filter in your hue, or the picture as it is"
-                            Repeater {
-                                model: ["duotone", "original"]
-                                Block {
-                                    required property string modelData
-                                    text: modelData
-                                    on: app.style === modelData
-                                    onClicked: {
-                                        app.style = modelData;
-                                        Quickshell.execDetached(["saltator", "theme", "--style", modelData]);
-                                    }
-                                }
+                        Sect {
+                            host: app; title: "Wallpaper"
+                            SettingRow {
+                                title: "Pick wallpaper"; desc: "thumbnail grid with a live preview (Mod+Shift+W)"
+                                Block { text: "open picker"; onClicked: Theme.toggle("wall", Quickshell.screens[0]?.name ?? "") }
                             }
-                        }
-                        SettingRow {
-                            title: "Mode"; desc: "dark or light shell, terminal and apps; the wallpaper stays as it is"
-                            tags: "light dark mode theme day night white"
-                            Repeater {
-                                model: ["dark", "light"]
-                                Block {
-                                    required property string modelData
-                                    text: modelData
-                                    on: (Theme.settings.light_mode === true) === (modelData === "light")
-                                    onClicked: {
-                                        if ((Theme.settings.light_mode === true) === (modelData === "light")) return;
-                                        Theme.set("light_mode", modelData === "light");
+                            SettingRow {
+                                title: "Wallpaper style"; desc: "duotone filter in your hue, or the picture as it is"
+                                Seg { options: ["duotone", "original"]; value: app.style; onChosen: v => { app.style = v; Quickshell.execDetached(["saltator", "theme", "--style", v]); } }
+                            }
+                            SettingRow {
+                                title: "Mode"; desc: "dark or light shell, terminal and apps; the wallpaper stays as it is"
+                                tags: "light dark mode theme day night white"
+                                Seg {
+                                    options: ["dark", "light"]
+                                    value: Theme.settings.light_mode === true ? "light" : "dark"
+                                    onChosen: v => {
+                                        if (v === value) return;
+                                        Theme.set("light_mode", v === "light");
                                         // after settings.json is written: gen.py reads light_mode from it
                                         Quickshell.execDetached(["sh", "-c", "sleep 0.5; exec saltator theme"]);
                                     }
                                 }
                             }
-                        }
-                        SettingRow {
-                            title: "Transition"; desc: "how a new wallpaper comes in; random picks a different one (and angle / spot) every time"
-                            tags: "wallpaper animation change effect transfer wipe wave grow fade slide"
-                            Choice {
-                                key: "wall_transition"
-                                options: ["random", "burn", "grow", "outer", "wipe", "wave", "fade", "slide", "none"]
+                            SettingRow {
+                                title: "Transition"; desc: "how a new wallpaper comes in; random picks a different one (and angle / spot) every time"
+                                tags: "wallpaper animation change effect transfer wipe wave grow fade slide"
+                                Choice {
+                                    key: "wall_transition"
+                                    options: ["random", "grow", "outer", "wipe", "wave", "fade", "slide", "none"]
+                                }
+                            }
+                            SettingRow {
+                                title: "Transition speed"
+                                tags: "wallpaper animation duration"
+                                Choice { key: "wall_transition_speed"; options: ["fast", "normal", "slow"]; fallback: "normal" }
+                                Block { text: "try it"; onClicked: Quickshell.execDetached(["saltator", "wall-show"]) }
                             }
                         }
-                        SettingRow {
-                            title: "Transition speed"
-                            tags: "wallpaper animation duration"
-                            Choice { key: "wall_transition_speed"; options: ["fast", "normal", "slow"]; fallback: "normal" }
-                            Block { text: "try it"; onClicked: Quickshell.execDetached(["saltator", "wall-show"]) }
-                        }
-                        SettingRow {
-                            title: "Pick wallpaper"; desc: "thumbnail grid with a live preview (Mod+Shift+W)"
-                            Block { text: "open picker"; onClicked: Theme.toggle("wall", Quickshell.screens[0]?.name ?? "") }
-                        }
-
-                        Item { width: 1; height: 8 }
-                        Heading { raw: "APP COLORS (MATUGEN)" }
-                        SettingRow {
-                            title: "Recolor apps"
-                            desc: Theme.settings.matugen
-                                ? "apps below follow the wallpaper. click one to leave it alone (its colors get restored)."
-                                : "off: apps keep their own colors. applying restores everything saltator changed."
-                            Block {
-                                width: 56
-                                text: Theme.settings.matugen ? "ON" : "OFF"
-                                on: Theme.settings.matugen
-                                onClicked: { Theme.set("matugen", !Theme.settings.matugen); app.dirty = true; }
+                        Sect {
+                            host: app; title: "App colors"
+                            SettingRow {
+                                title: "Recolor apps"; keep: true
+                                desc: Theme.settings.matugen
+                                    ? "apps below follow the wallpaper. click one to leave it alone (its colors get restored)."
+                                    : "off: apps keep their own colors. applying restores everything saltator changed."
+                                Switch {
+                                    on: Theme.settings.matugen
+                                    onClicked: { Theme.set("matugen", !Theme.settings.matugen); app.dirty = true; }
+                                }
                             }
-                        }
-                        Flow {
-                            visible: !app.query
-                            width: parent.width
-                            spacing: 4
-                            opacity: Theme.settings.matugen ? 1 : 0.4
-                            Repeater {
-                                model: app.apps
+                            Flow {
+                                visible: !app.query
+                                width: parent.width
+                                spacing: 4
+                                opacity: Theme.settings.matugen ? 1 : 0.4
+                                Repeater {
+                                    model: app.apps
+                                    Block {
+                                        required property var modelData
+                                        width: Math.floor((pageCol.width - 12) / 4)
+                                        text: modelData.id
+                                        on: !(Theme.settings.disabled_apps || []).includes(modelData.id)
+                                        onClicked: if (Theme.settings.matugen) app.toggleApp(modelData.id)
+                                    }
+                                }
+                            }
+                            Hint { visible: !app.query && app.apps.length === 0; raw: "loading the app list..." }
+                            Row {
+                                visible: !app.query
+                                spacing: 8
                                 Block {
-                                    required property var modelData
-                                    width: Math.floor((pageCol.width - 12) / 4)
-                                    text: modelData.id
-                                    on: !(Theme.settings.disabled_apps || []).includes(modelData.id)
-                                    onClicked: if (Theme.settings.matugen) app.toggleApp(modelData.id)
+                                    text: app.dirty ? "APPLY NOW" : "re-apply"
+                                    on: app.dirty
+                                    onClicked: { Quickshell.execDetached(["saltator", "matugen"]); app.dirty = false; }
+                                }
+                                GradText {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    raw: app.dirty ? "or it applies on the next wallpaper change" : ""
+                                    font.family: Theme.font; font.pixelSize: 13; color: Theme.c.dim
                                 }
                             }
                         }
-                        Hint { visible: !app.query && app.apps.length === 0; raw: "loading the app list..." }
-                        Row {
-                            visible: !app.query
-                            spacing: 8
-                            Block {
-                                text: app.dirty ? "APPLY NOW" : "re-apply"
-                                on: app.dirty
-                                onClicked: { Quickshell.execDetached(["saltator", "matugen"]); app.dirty = false; }
+                    }
+
+                    // ================= DOCK
+                    Page {
+                        id: pDock
+                        pid: "dock"
+                        Sect {
+                            host: app; title: "Behavior"
+                            SettingRow {
+                                title: "Dock"; desc: "apps on an edge of the screen. auto: on an empty screen, or touch that edge. drag apps to reorder them, right-click one to pin or close it"
+                                tags: "dock"
+                                Choice { key: "dock"; options: ["auto", "always", "off"] }
                             }
-                            GradText {
-                                anchors.verticalCenter: parent.verticalCenter
-                                raw: app.dirty ? "or it applies on the next wallpaper change" : ""
-                                font.family: Theme.font; font.pixelSize: 13; color: Theme.c.dim
+                            SettingRow {
+                                title: "Position"; desc: "screen edge the dock sits on; on left / right the icons stack top to bottom"
+                                tags: "dock side vertical left right top bottom edge"
+                                Choice { key: "dock_position"; options: ["bottom", "top", "left", "right"] }
+                            }
+                            SettingRow {
+                                visible: matched && Quickshell.screens.length > 1
+                                title: "Monitors"; desc: "show the dock on every monitor, or only on one"
+                                tags: "dock screen output display monitor second both"
+                                Choice {
+                                    key: "dock_output"
+                                    options: ["all"].concat(Quickshell.screens.map(s => s.name))
+                                    labels: [Quickshell.screens.length === 2 ? "both" : "all"].concat(Quickshell.screens.map(s => s.name))
+                                    fallback: "all"
+                                }
+                            }
+                            SettingRow {
+                                title: "Window previews"; desc: "rest the mouse on an app to see its open windows; click one to go to it"
+                                tags: "dock thumbnails hover"
+                                Toggle { key: "dock_previews" }
+                            }
+                            SettingRow {
+                                title: "Badges"; desc: "unread notifications on the app's icon, gone once you open the app or the notification center"
+                                tags: "dock count unread notifications"
+                                Toggle { key: "dock_badges" }
+                            }
+                        }
+                        Sect {
+                            host: app; title: "Apps"
+                            DockApps {}
+                        }
+                        Sect {
+                            host: app; title: "Look"
+                            SettingRow {
+                                title: "Icon size"; desc: "the dock grows with it"
+                                tags: "dock icons size"
+                                Range { key: "dock_icon"; from: 20; to: 72; fallback: 36; unit: "px" }
+                            }
+                            SettingRow {
+                                title: "Magnify"; desc: "how big icons get under the mouse: 100% = off"
+                                tags: "dock zoom hover grow"
+                                Range { key: "dock_zoom"; from: 100; to: 200; fallback: 145; unit: "%" }
+                            }
+                            SettingRow {
+                                title: "Corners"; desc: "rounding of the dock and the hover highlight: 0 = square"
+                                tags: "dock radius rounding"
+                                Range { key: "dock_radius"; from: 0; to: 40; fallback: 18; unit: "px" }
+                            }
+                            SettingRow {
+                                title: "Background"; desc: "how solid the dock is: 0% = icons float on the wallpaper"
+                                tags: "dock transparency opacity"
+                                Range { key: "dock_opacity"; from: 0; to: 100; fallback: 72; unit: "%" }
+                            }
+                            SettingRow {
+                                title: "Join the edge"; desc: "the dock grows out of the screen edge, instead of floating a bit above it"
+                                tags: "dock attached edge joined floating"
+                                Toggle { key: "dock_joined"; fallback: false }
+                            }
+                            SettingRow {
+                                title: "Outline"; desc: "thin line around the dock"
+                                tags: "dock border"
+                                Toggle { key: "dock_outline" }
+                            }
+                            SettingRow {
+                                title: "Window ticks"; desc: "marks under apps with open windows"
+                                tags: "dock indicator dots"
+                                Toggle { key: "dock_ticks" }
                             }
                         }
                     }
@@ -1213,112 +1432,76 @@ FloatingWindow {
                     Page {
                         id: pLaunch
                         pid: "launcher"
-
-                        SettingRow {
-                            title: "Open launcher"; desc: "Mod+R, the Apps bar widget, or `saltator launcher`"
-                            Block {
-                                text: "open"
-                                onClicked: {
-                                    Theme.launcherMode = "";
-                                    Theme.output = Quickshell.screens[0]?.name ?? "";
-                                    Theme.open = "launcher";
+                        Sect {
+                            host: app; title: "General"
+                            SettingRow {
+                                title: "Open launcher"; desc: "Mod+R, the Apps bar widget, or `saltator launcher`"
+                                Block {
+                                    text: "open"
+                                    onClicked: {
+                                        Theme.launcherMode = "";
+                                        Theme.output = Quickshell.screens[0]?.name ?? "";
+                                        Theme.open = "launcher";
+                                    }
                                 }
                             }
-                        }
-                        SettingRow {
-                            title: "App icons"; desc: "initials in a box, icons recolored to the palette, original colors, or none"
-                            Choice { key: "launcher_icons"; options: ["letters", "tinted", "color", "off"] }
-                        }
-                        SettingRow {
-                            title: "Usage ranking"; desc: "apps you open often float to the top; forget the counts"
-                            Block { text: "reset"; onClicked: Theme.resetLaunches() }
-                        }
-                        Item { width: 1; height: 8 }
-                        Heading { raw: "DOCK" }
-                        SettingRow {
-                            title: "Dock"; desc: "apps on an edge of the screen. auto: on an empty screen, or touch that edge. right-click an app there to pin, move or close it"
-                            tags: "dock"
-                            Choice { key: "dock"; options: ["auto", "always", "off"] }
-                        }
-                        SettingRow {
-                            title: "Position"; desc: "screen edge the dock sits on; on left / right the icons stack top to bottom"
-                            tags: "dock side vertical left right top bottom edge"
-                            Choice { key: "dock_position"; options: ["bottom", "top", "left", "right"] }
-                        }
-                        DockApps {}
-                        SettingRow {
-                            title: "Background"; desc: "how solid the dock is: 0% = icons float on the wallpaper"
-                            tags: "dock transparency opacity"
-                            Range { key: "dock_opacity"; from: 0; to: 100; fallback: 72; unit: "%" }
-                        }
-                        SettingRow {
-                            title: "Corners"; desc: "rounding of the dock and the hover highlight: 0 = square"
-                            tags: "dock radius rounding"
-                            Range { key: "dock_radius"; from: 0; to: 40; fallback: 18; unit: "px" }
-                        }
-                        SettingRow {
-                            title: "Icon size"; desc: "the dock grows with it"
-                            tags: "dock icons size"
-                            Range { key: "dock_icon"; from: 20; to: 72; fallback: 36; unit: "px" }
-                        }
-                        SettingRow {
-                            title: "Outline"; desc: "thin line around the dock"
-                            tags: "dock border"
-                            Toggle { key: "dock_outline" }
-                        }
-                        SettingRow {
-                            title: "Window ticks"; desc: "marks under apps with open windows"
-                            tags: "dock indicator dots"
-                            Toggle { key: "dock_ticks" }
-                        }
-
-                        Item { width: 1; height: 8 }
-                        Heading { raw: "CATEGORIES" }
-                        Hint { raw: "tabs in the launcher (←/→ while the search is empty). each shows its apps, most used first. typing still searches every app." }
-                        Row {
-                            visible: !app.query
-                            spacing: 6
-                            Field {
-                                id: newCat
-                                width: 240
-                                implicitHeight: 28
-                                placeholder: "new category, e.g. games"
-                                onAccepted: catAdd.clicked()
+                            SettingRow {
+                                title: "App icons"; desc: "initials in a box, icons recolored to the palette, original colors, or none"
+                                Choice { key: "launcher_icons"; options: ["letters", "tinted", "color", "off"] }
                             }
-                            Block {
-                                id: catAdd
-                                height: 28
-                                text: "add"
-                                onClicked: {
-                                    const name = newCat.text.trim().toLowerCase();
-                                    if (!name || name === "all" || Theme.categories.some(c => c.name === name)) return;
-                                    Theme.setCategories(Theme.categories.concat([{ name: name, apps: [] }]));
-                                    newCat.clear();
-                                    app.catOpen = name;
-                                }
+                            SettingRow {
+                                title: "Usage ranking"; desc: "apps you open often float to the top; forget the counts"
+                                Block { text: "reset"; onClicked: Theme.resetLaunches() }
                             }
                         }
-                        Repeater {
-                            model: Theme.categories
-                            CategoryBox {}
-                        }
-
-                        Item { width: 1; height: 8 }
-                        Heading { raw: "PREFIXES" }
-                        Repeater {
-                            model: [
-                                ["firefox", "apps: fuzzy search by name, keywords, command"],
-                                ["= 2*pi", "calculator; Enter copies the result (plain math like 12*4 works without =)"],
-                                ["> htop", "run a command; Shift+Enter runs it in foot"],
-                                ["/ text", "clipboard history; Enter copies it back (also Mod+V)"],
-                            ]
+                        Sect {
+                            host: app; title: "Categories"
+                            Hint { raw: "tabs in the launcher (←/→ while the search is empty). each shows its apps, most used first. typing still searches every app." }
                             Row {
-                                required property var modelData
-                                readonly property bool matched: !app.query || app.match(modelData.join(" ") + " " + modelData.map(Theme.tr).join(" ") + " prefix launcher")
-                                visible: matched
-                                spacing: 12
-                                GradText { width: 110; raw: modelData[0]; font.family: Theme.font; font.pixelSize: 13; color: Theme.c.bright }
-                                GradText { raw: modelData[1]; font.family: Theme.font; font.pixelSize: 13; color: Theme.c.fg }
+                                visible: !app.query
+                                spacing: 6
+                                Field {
+                                    id: newCat
+                                    width: 240
+                                    implicitHeight: 28
+                                    placeholder: "new category, e.g. games"
+                                    onAccepted: catAdd.clicked()
+                                }
+                                Block {
+                                    id: catAdd
+                                    height: 28
+                                    text: "add"
+                                    onClicked: {
+                                        const name = newCat.text.trim().toLowerCase();
+                                        if (!name || name === "all" || Theme.categories.some(c => c.name === name)) return;
+                                        Theme.setCategories(Theme.categories.concat([{ name: name, apps: [] }]));
+                                        newCat.clear();
+                                        app.catOpen = name;
+                                    }
+                                }
+                            }
+                            Repeater {
+                                model: Theme.categories
+                                CategoryBox {}
+                            }
+                        }
+                        Sect {
+                            host: app; title: "What to type"
+                            Repeater {
+                                model: [
+                                    ["firefox", "apps: fuzzy search by name, keywords, command"],
+                                    ["= 2*pi", "calculator; Enter copies the result (plain math like 12*4 works without =)"],
+                                    ["> htop", "run a command; Shift+Enter runs it in foot"],
+                                    ["/ text", "clipboard history; Enter copies it back (also Mod+V)"],
+                                ]
+                                Row {
+                                    required property var modelData
+                                    readonly property bool matched: !app.query || app.match(modelData.join(" ") + " " + modelData.map(Theme.tr).join(" ") + " prefix launcher")
+                                    visible: matched
+                                    spacing: 12
+                                    GradText { width: 110; raw: modelData[0]; font.family: Theme.font; font.pixelSize: 13; color: Theme.c.bright }
+                                    GradText { raw: modelData[1]; font.family: Theme.font; font.pixelSize: 13; color: Theme.c.fg }
+                                }
                             }
                         }
                     }
@@ -1327,120 +1510,109 @@ FloatingWindow {
                     Page {
                         id: pLock
                         pid: "lock"
-
-                        SettingRow {
-                            title: "Lock now"; desc: "Mod+L, the Lock bar widget, or `saltator lock`. auto lock is below."
-                            Block { text: "preview"; onClicked: Quickshell.execDetached(["saltator", "lock", "preview"]) }
-                            Block { text: "lock"; onClicked: { Theme.settingsOpen = false; Quickshell.execDetached(["saltator", "lock"]); } }
-                        }
-                        SettingRow {
-                            visible: matched && app.lock.steps !== false
-                            title: "Layout"; desc: "add, drag and resize the widgets of step 1, on your wallpaper (G = grid)"
-                            tags: "lock screen widgets edit customize move position grid add size"
-                            Block {
-                                text: "EDIT"
-                                on: true
-                                onClicked: { Theme.settingsOpen = false; Quickshell.execDetached(["saltator", "lock", "edit", Theme.output || (Quickshell.screens[0]?.name ?? "")]); }
+                        Sect {
+                            host: app; title: "Lock screen"
+                            SettingRow {
+                                title: "Lock now"; desc: "Mod+L, the Lock bar widget, or `saltator lock`. auto lock is below."
+                                Block { text: "preview"; onClicked: Quickshell.execDetached(["saltator", "lock", "preview"]) }
+                                Block { text: "lock"; onClicked: { Theme.settingsOpen = false; Quickshell.execDetached(["saltator", "lock"]); } }
+                            }
+                            SettingRow {
+                                visible: matched && app.lock.steps !== false
+                                title: "Layout"; desc: "add, drag and resize the widgets of step 1, on your wallpaper (G = grid)"
+                                tags: "lock screen widgets edit customize move position grid add size"
+                                Block {
+                                    text: "edit"
+                                    on: true
+                                    onClicked: { Theme.settingsOpen = false; Quickshell.execDetached(["saltator", "lock", "edit", Theme.output || (Quickshell.screens[0]?.name ?? "")]); }
+                                }
+                            }
+                            SettingRow {
+                                title: "Widgets step"; desc: "off = straight to the time + password, like before"
+                                tags: "lock screen two steps widgets"
+                                Switch { on: app.lock.steps !== false; onClicked: app.lockSet({ steps: app.lock.steps === false }) }
+                            }
+                            SettingRow {
+                                visible: matched && app.lock.steps !== false
+                                title: "Back to widgets after"; desc: "with nothing typed, the password step goes back to the widgets"
+                                tags: "lock screen step timeout idle"
+                                Seg { options: [10, 20, 30, 60, 0]; labels: ["10s", "20s", "30s", "60s", "never"]; value: app.lock.back ?? 20; onChosen: v => app.lockSet({ back: v }) }
+                            }
+                            SettingRow {
+                                title: "Seconds"; desc: "same switch as the bar clock"
+                                Toggle { key: "clock_seconds"; fallback: false }
                             }
                         }
-                        Hint { raw: "two steps: wallpaper + your widgets, then any key or click shows the time and the password field. preview shows it without locking." }
-                        SettingRow {
-                            title: "Widgets step"; desc: "off = straight to the time + password, like before"
-                            tags: "lock screen two steps widgets"
-                            Block { width: 56; text: app.lock.steps !== false ? "ON" : "OFF"; on: app.lock.steps !== false; onClicked: app.lockSet({ steps: app.lock.steps === false }) }
-                        }
-                        SettingRow {
-                            title: "Blurred wallpaper"; desc: "current wallpaper, blurred and dimmed; off = plain background"
-                            Toggle { key: "lock_blur" }
-                        }
-                        // blur + darkness of both steps
-                        Repeater {
-                            model: [["Step 1 blur", "blur1", "widgets step: 0% = sharp wallpaper"], ["Step 1 darker", "dim1", "widgets step: how much the wallpaper is darkened"],
-                                ["Step 2 blur", "blur2", "password step: 100% = only soft color left"], ["Step 2 darker", "dim2", "password step: how much the wallpaper is darkened"]]
+                        Sect {
+                            host: app; title: "Background"
                             SettingRow {
-                                id: lockMeter
-                                required property var modelData
-                                readonly property int value: app.lock[modelData[1]] ?? 0
-                                visible: matched && (app.lock.steps !== false || modelData[1].endsWith("2"))
-                                title: modelData[0]; desc: modelData[2]
-                                tags: "lock screen blur dim dark step"
-                                GradText {
-                                    width: 44
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    horizontalAlignment: Text.AlignRight
-                                    raw: lockMeter.value + "%"
-                                    font.family: Theme.font; font.pixelSize: 13; color: Theme.c.bright
-                                }
-                                // meter cells are bg_alt like the row, so it sits on a bg strip
-                                Rectangle {
-                                    width: 228; height: 22
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    color: Theme.c.bg
-                                    Meter {
-                                        anchors.fill: parent
-                                        anchors.margins: 4
-                                        cells: 20
-                                        muted: Theme.settings.lock_blur === false
-                                        value: lockMeter.value / 100
-                                        onMoved: v => {
-                                            const pct = Math.round(v * 100);
-                                            if (pct !== lockMeter.value) app.lockSet({ [lockMeter.modelData[1]]: pct });
+                                title: "Blurred wallpaper"; desc: "current wallpaper, blurred and dimmed; off = plain background"
+                                Toggle { key: "lock_blur" }
+                            }
+                            // blur + darkness of both steps
+                            Repeater {
+                                model: [["Step 1 blur", "blur1", "widgets step: 0% = sharp wallpaper"], ["Step 1 darker", "dim1", "widgets step: how much the wallpaper is darkened"],
+                                    ["Step 2 blur", "blur2", "password step: 100% = only soft color left"], ["Step 2 darker", "dim2", "password step: how much the wallpaper is darkened"]]
+                                SettingRow {
+                                    id: lockMeter
+                                    required property var modelData
+                                    readonly property int value: app.lock[modelData[1]] ?? 0
+                                    visible: matched && (app.lock.steps !== false || modelData[1].endsWith("2"))
+                                    title: modelData[0]; desc: modelData[2]
+                                    tags: "lock screen blur dim dark step"
+                                    GradText {
+                                        width: 44
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        horizontalAlignment: Text.AlignRight
+                                        raw: lockMeter.value + "%"
+                                        font.family: Theme.font; font.pixelSize: 13; color: Theme.c.bright
+                                    }
+                                    // meter cells are bg_alt like the row, so it sits on a bg strip
+                                    Rectangle {
+                                        width: 228; height: 22; radius: Math.min(11, Theme.roundS)
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        color: Theme.c.bg
+                                        Meter {
+                                            anchors.fill: parent
+                                            anchors.margins: 4
+                                            cells: 20
+                                            muted: Theme.settings.lock_blur === false
+                                            value: lockMeter.value / 100
+                                            onMoved: v => {
+                                                const pct = Math.round(v * 100);
+                                                if (pct !== lockMeter.value) app.lockSet({ [lockMeter.modelData[1]]: pct });
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                        SettingRow {
-                            visible: matched && app.lock.steps !== false
-                            title: "Back to widgets after"; desc: "with nothing typed, the password step goes back to the widgets"
-                            tags: "lock screen step timeout idle"
-                            Repeater {
-                                model: [10, 20, 30, 60, 0]
-                                Block {
-                                    required property int modelData
-                                    width: 56
-                                    text: modelData ? modelData + "s" : "never"
-                                    on: (app.lock.back ?? 20) === modelData
-                                    onClicked: app.lockSet({ back: modelData })
-                                }
+                        Sect {
+                            host: app; title: "When idle"
+                            Hint {
+                                visible: !app.query && !!Theme.states.awake
+                                raw: "AWAKE is on, so nothing below happens until you turn it off (panel > SCREEN)."
+                                color: Theme.c.bright
                             }
-                        }
-                        SettingRow {
-                            title: "Seconds"; desc: "same switch as the bar clock"
-                            Toggle { key: "clock_seconds"; fallback: false }
-                        }
-
-
-                        Item { width: 1; height: 8 }
-                        Heading { raw: "WHEN IDLE" }
-                        Hint {
-                            visible: !app.query && !!Theme.states.awake
-                            raw: "AWAKE is on, so nothing below happens until you turn it off (panel > SCREEN)."
-                            color: Theme.c.bright
-                        }
-                        Repeater {
-                            model: [["Lock after", "idle_lock", 15, "lock screen when you're away"], ["Screen off after", "idle_off", 20, "monitors power off (any input wakes them)"]]
-                            SettingRow {
-                                id: idleRow
-                                required property var modelData
-                                title: modelData[0]
-                                desc: modelData[3]
-                                Repeater {
-                                    model: [5, 10, 15, 30, 0]
-                                    Block {
-                                        required property int modelData
-                                        width: 56
-                                        text: modelData ? modelData + "m" : "never"
-                                        on: (Theme.settings[idleRow.modelData[1]] ?? idleRow.modelData[2]) === modelData
-                                        onClicked: {
-                                            Theme.set(idleRow.modelData[1], modelData);
+                            Repeater {
+                                model: [["Lock after", "idle_lock", 15, "lock screen when you're away"], ["Screen off after", "idle_off", 20, "monitors power off (any input wakes them)"]]
+                                SettingRow {
+                                    id: idleRow
+                                    required property var modelData
+                                    title: modelData[0]
+                                    desc: modelData[3]
+                                    Seg {
+                                        options: [5, 10, 15, 30, 0]; labels: ["5m", "10m", "15m", "30m", "never"]
+                                        value: Theme.settings[idleRow.modelData[1]] ?? idleRow.modelData[2]
+                                        onChosen: v => {
+                                            Theme.set(idleRow.modelData[1], v);
                                             Quickshell.execDetached(["sh", "-c", "sleep 0.3; exec saltator idle restart"]);
                                         }
                                     }
                                 }
                             }
+                            Hint { raw: "game mode (Mod+Shift+G) skips both, since a controller doesn't count as activity." }
                         }
-                        Hint { raw: "game mode (Mod+Shift+G) skips both, since a controller doesn't count as activity." }
                     }
 
                     // ================= NOTIFICATIONS
@@ -1450,14 +1622,14 @@ FloatingWindow {
 
                         SettingRow {
                             title: "Do not disturb"; desc: "no popups (critical ones still show); history keeps everything"
-                            Block { width: 56; text: Notifs.dnd ? "ON" : "OFF"; on: Notifs.dnd; onClicked: Notifs.toggleDnd() }
+                            Switch { on: Notifs.dnd; onClicked: Notifs.toggleDnd() }
                         }
                         SettingRow {
                             title: "Mute app sounds"; desc: "while DND is on, Telegram, Discord and other messengers stay silent; a call you are in still has sound"
                             Toggle { key: "dnd_mute"; fallback: true }
                         }
                         SettingRow {
-                            title: "History"; desc: Notifs.list.length + " notification" + (Notifs.list.length === 1 ? "" : "s") + " (Mod+N)"
+                            title: "History"; keep: true; desc: Notifs.list.length + " notification" + (Notifs.list.length === 1 ? "" : "s") + " (Mod+N)"
                             Block { text: "open"; onClicked: Theme.toggle("notifs", Quickshell.screens[0]?.name ?? "") }
                             Block { text: "clear"; onClicked: Notifs.clear() }
                         }
@@ -1512,15 +1684,11 @@ FloatingWindow {
 
                         Repeater {
                             model: app.kbGroups
-                            Column {
+                            Sect {
                                 id: kg
                                 required property var modelData
+                                host: app; title: modelData.name
                                 readonly property bool matched: !app.query || modelData.binds.some(b => app.match([b.label, b.key, b.action, b.group, "key keybind shortcut"].join(" ")))
-                                visible: matched
-                                width: parent.width
-                                spacing: 4
-                                Item { visible: !app.query; width: 1; height: 6 }
-                                Heading { raw: kg.modelData.name.toUpperCase() }
                                 Repeater {
                                     model: kg.modelData.binds
                                     KeyRow {}
@@ -1528,32 +1696,33 @@ FloatingWindow {
                             }
                         }
 
-                        Item { width: 1; height: 8 }
-                        Heading { visible: !app.query && app.kb?.compositor === "umbriel"; raw: "ADD A SHORTCUT" }
-                        SettingRow {
-                            visible: matched && app.kb?.compositor === "umbriel"
-                            title: "Run a command"
-                            desc: "e.g. firefox, foot -e htop, saltator shot full"
-                            tags: "new custom add shortcut command app"
-                            Field {
-                                id: newCmd
-                                width: 240
-                                implicitHeight: 28
-                                placeholder: "command"
-                                onAccepted: newKeys.clicked()
-                            }
-                            Block {
-                                id: newKeys
-                                width: 120
-                                readonly property bool capturing: !!app.capture && !!app.capture.add
-                                text: capturing ? (app.held ? app.held + "+ …" : "press keys …") : "set keys"
-                                on: capturing
-                                dimmed: !newCmd.text.trim()
-                                onClicked: {
-                                    if (capturing) { app.capture = null; return; }
-                                    if (!newCmd.text.trim()) return;
-                                    app.startCapture({ add: true, cmd: newCmd.text.trim() });
-                                    newCmd.clear();
+                        Sect {
+                            host: app; title: "add your own"; last: true; off: app.kb?.compositor !== "umbriel"
+                            SettingRow {
+                                visible: matched && app.kb?.compositor === "umbriel"
+                                title: "Run a command"; keep: true
+                                desc: "e.g. firefox, foot -e htop, saltator shot full"
+                                tags: "new custom add shortcut command app"
+                                Field {
+                                    id: newCmd
+                                    width: 240
+                                    implicitHeight: 28
+                                    placeholder: "command"
+                                    onAccepted: newKeys.clicked()
+                                }
+                                Block {
+                                    id: newKeys
+                                    width: 120
+                                    readonly property bool capturing: !!app.capture && !!app.capture.add
+                                    text: capturing ? (app.held ? app.held + "+ …" : "press keys …") : "set keys"
+                                    on: capturing
+                                    dimmed: !newCmd.text.trim()
+                                    onClicked: {
+                                        if (capturing) { app.capture = null; return; }
+                                        if (!newCmd.text.trim()) return;
+                                        app.startCapture({ add: true, cmd: newCmd.text.trim() });
+                                        newCmd.clear();
+                                    }
                                 }
                             }
                         }
@@ -1563,7 +1732,6 @@ FloatingWindow {
                     Page {
                         id: pInput
                         pid: "input"
-
                         Hint {
                             visible: !app.query && !!app.kb && app.kb.compositor !== "umbriel"
                             raw: ({
@@ -1572,96 +1740,436 @@ FloatingWindow {
                             })[app.kb?.compositor] ?? "these edit Umbriel's config; on Hyprland set them in ~/.config/hypr/config/settings.lua (input)."
                             color: Theme.c.bright
                         }
-                        Heading { raw: "MOUSE" }
-                        SettingRow {
-                            title: "Pointer speed"; desc: "-1 slow .. 0 normal .. +1 fast"
-                            tags: "mouse sensitivity speed dpi pointer"
-                            InSpeed { path: "mouse.sensitivity" }
+                        Sect {
+                            host: app; title: "Mouse"
+                            SettingRow {
+                                title: "Pointer speed"; desc: "-1 slow .. 0 normal .. +1 fast"
+                                tags: "mouse sensitivity speed dpi pointer"
+                                InSpeed { path: "mouse.sensitivity" }
+                            }
+                            SettingRow {
+                                title: "Acceleration"
+                                desc: "flat: the pointer moves the same however fast you move (good for games). adaptive: fast flicks go further"
+                                tags: "mouse accel acceleration profile flat adaptive raw input"
+                                InChoice { path: "mouse.accel_profile"; options: ["flat", "adaptive"]; fallback: "adaptive" }
+                            }
+                            SettingRow {
+                                title: "Natural scrolling"; desc: "content follows the wheel, like a phone"
+                                tags: "mouse scroll reverse invert wheel"
+                                InToggle { path: "mouse.natural_scroll" }
+                            }
+                            SettingRow {
+                                title: "Left-handed"; desc: "swap the left and right buttons"
+                                tags: "mouse buttons swap"
+                                InToggle { path: "mouse.left_handed" }
+                            }
                         }
-                        SettingRow {
-                            title: "Acceleration"
-                            desc: "flat: the pointer moves the same however fast you move (good for games). adaptive: fast flicks go further"
-                            tags: "mouse accel acceleration profile flat adaptive raw input"
-                            InChoice { path: "mouse.accel_profile"; options: ["flat", "adaptive"]; fallback: "adaptive" }
+                        Sect {
+                            host: app; title: "Touchpad"; off: !app.kb?.touchpad
+                            SettingRow {
+                                visible: matched && !!app.kb?.touchpad
+                                title: "Touchpad speed"; desc: "-1 slow .. 0 normal .. +1 fast"
+                                tags: "touchpad trackpad sensitivity speed pointer"
+                                InSpeed { path: "touchpad.sensitivity" }
+                            }
+                            SettingRow {
+                                visible: matched && !!app.kb?.touchpad
+                                title: "Tap to click"; tags: "touchpad trackpad tap click"
+                                InToggle { path: "touchpad.tap"; fallback: true }
+                            }
+                            SettingRow {
+                                visible: matched && !!app.kb?.touchpad
+                                title: "Natural scrolling"; desc: "two-finger scroll moves the content, like a phone"
+                                tags: "touchpad trackpad scroll reverse"
+                                InToggle { path: "touchpad.natural_scroll" }
+                            }
+                            SettingRow {
+                                visible: matched && !!app.kb?.touchpad
+                                title: "Off while typing"; tags: "touchpad trackpad palm disable typing"
+                                InToggle { path: "touchpad.disable_while_typing"; fallback: true }
+                            }
                         }
-                        SettingRow {
-                            title: "Natural scrolling"; desc: "content follows the wheel, like a phone"
-                            tags: "mouse scroll reverse invert wheel"
-                            InToggle { path: "mouse.natural_scroll" }
-                        }
-                        SettingRow {
-                            title: "Left-handed"; desc: "swap the left and right buttons"
-                            tags: "mouse buttons swap"
-                            InToggle { path: "mouse.left_handed" }
-                        }
-
-                        Item { visible: !app.query && !!app.kb?.touchpad; width: 1; height: 8 }
-                        Heading { visible: !app.query && !!app.kb?.touchpad; raw: "TOUCHPAD" }
-                        SettingRow {
-                            visible: matched && !!app.kb?.touchpad
-                            title: "Touchpad speed"; desc: "-1 slow .. 0 normal .. +1 fast"
-                            tags: "touchpad trackpad sensitivity speed pointer"
-                            InSpeed { path: "touchpad.sensitivity" }
-                        }
-                        SettingRow {
-                            visible: matched && !!app.kb?.touchpad
-                            title: "Tap to click"; tags: "touchpad trackpad tap click"
-                            InToggle { path: "touchpad.tap"; fallback: true }
-                        }
-                        SettingRow {
-                            visible: matched && !!app.kb?.touchpad
-                            title: "Natural scrolling"; desc: "two-finger scroll moves the content, like a phone"
-                            tags: "touchpad trackpad scroll reverse"
-                            InToggle { path: "touchpad.natural_scroll" }
-                        }
-                        SettingRow {
-                            visible: matched && !!app.kb?.touchpad
-                            title: "Off while typing"; tags: "touchpad trackpad palm disable typing"
-                            InToggle { path: "touchpad.disable_while_typing"; fallback: true }
-                        }
-
-                        Item { width: 1; height: 8 }
-                        Heading { raw: "KEYBOARD" }
-                        SettingRow {
-                            title: "Repeat delay"; desc: "how long a held key waits before repeating"
-                            tags: "keyboard repeat delay hold"
-                            InChoice { path: "keyboard.repeat_delay"; options: [200, 300, 400, 600]; labels: ["200ms", "300ms", "400ms", "600ms"]; fallback: 600 }
-                        }
-                        SettingRow {
-                            title: "Repeat rate"; desc: "characters per second while a key is held"
-                            tags: "keyboard repeat rate speed"
-                            InChoice { path: "keyboard.repeat_rate"; options: [15, 25, 40, 60]; labels: ["15/s", "25/s", "40/s", "60/s"]; fallback: 25 }
-                        }
-                        SettingRow {
-                            title: "Layouts"
-                            desc: "comma-separated, e.g. us,ru,de" + (app.inVal("keyboard.options", "") ? "  ·  switch: " + app.inVal("keyboard.options", "") : "") + "  ·  Enter to save"
-                            tags: "keyboard layout language russian xkb"
-                            Field {
-                                id: layoutField
-                                width: 160
-                                implicitHeight: 28
-                                placeholder: "us"
-                                Component.onCompleted: text = app.inVal("keyboard.layout", "us")
-                                Connections {
-                                    target: app
-                                    function onKbChanged() { if (!layoutField.activeFocus) layoutField.text = app.inVal("keyboard.layout", "us"); }
+                        Sect {
+                            host: app; title: "Keyboard"
+                            SettingRow {
+                                title: "Layouts"; keep: true
+                                desc: "comma-separated, e.g. us,ru,de" + (app.inVal("keyboard.options", "") ? "  ·  switch: " + app.inVal("keyboard.options", "") : "") + "  ·  Enter to save"
+                                tags: "keyboard layout language russian xkb"
+                                Field {
+                                    id: layoutField
+                                    width: 160
+                                    implicitHeight: 28
+                                    placeholder: "us"
+                                    Component.onCompleted: text = app.inVal("keyboard.layout", "us")
+                                    Connections {
+                                        target: app
+                                        function onKbChanged() { if (!layoutField.activeFocus) layoutField.text = app.inVal("keyboard.layout", "us"); }
+                                    }
+                                    onAccepted: {
+                                        const v = text.replace(/\s+/g, "");
+                                        if (v) app.setInput("keyboard.layout", v);
+                                        root.forceActiveFocus();
+                                    }
                                 }
-                                onAccepted: {
-                                    const v = text.replace(/\s+/g, "");
-                                    if (v) app.setInput("keyboard.layout", v);
-                                    root.forceActiveFocus();
+                            }
+                            SettingRow {
+                                title: "Layout switch"; desc: "keys that change the layout"
+                                tags: "keyboard layout switch toggle xkb options"
+                                InChoice {
+                                    path: "keyboard.options"
+                                    options: ["grp:alt_shift_toggle", "grp:win_space_toggle", "grp:ctrl_shift_toggle", "grp:caps_toggle"]
+                                    labels: ["Alt+Shift", "Super+Space", "Ctrl+Shift", "Caps Lock"]
+                                    fallback: ""
+                                }
+                            }
+                            SettingRow {
+                                title: "Repeat delay"; desc: "how long a held key waits before repeating"
+                                tags: "keyboard repeat delay hold"
+                                InChoice { path: "keyboard.repeat_delay"; options: [200, 300, 400, 600]; labels: ["200ms", "300ms", "400ms", "600ms"]; fallback: 600 }
+                            }
+                            SettingRow {
+                                title: "Repeat rate"; desc: "characters per second while a key is held"
+                                tags: "keyboard repeat rate speed"
+                                InChoice { path: "keyboard.repeat_rate"; options: [15, 25, 40, 60]; labels: ["15/s", "25/s", "40/s", "60/s"]; fallback: 25 }
+                            }
+                        }
+                    }
+
+                    // ================= MONITORS
+                    Page {
+                        id: pMon
+                        pid: "monitors"
+
+                        Hint { visible: !app.query && !app.sysUmb; raw: "this page works on Umbriel; on other compositors set the monitors in their own config."; color: Theme.c.bright }
+                        Hint { visible: !app.query && app.sysUmb; raw: app.mons.length > 1 ? "drag the monitors to where they stand on your desk. nothing changes until you try it." : "nothing changes until you try it." }
+                        MonitorMap {
+                            visible: !app.query && app.sysUmb
+                            width: parent.width
+                            mons: app.mons
+                            selected: app.monSel
+                            onPicked: n => app.monSel = n
+                            onMoved: (n, x, y) => app.monMove(n, x, y)
+                        }
+                        Row {
+                            visible: !app.query && app.mons.length > 1
+                            spacing: 4
+                            Repeater {
+                                model: app.mons.map(m => m.name)
+                                Block {
+                                    required property string modelData
+                                    text: modelData + (app.mons.find(m => m.name === modelData)?.enabled ? "" : "  · " + Theme.tr("off"))
+                                    on: app.monSel === modelData
+                                    onClicked: app.monSel = modelData
                                 }
                             }
                         }
-                        SettingRow {
-                            title: "Layout switch"; desc: "keys that change the layout"
-                            tags: "keyboard layout switch toggle xkb options"
-                            InChoice {
-                                path: "keyboard.options"
-                                options: ["grp:alt_shift_toggle", "grp:win_space_toggle", "grp:ctrl_shift_toggle", "grp:caps_toggle"]
-                                labels: ["Alt+Shift", "Super+Space", "Ctrl+Shift", "Caps Lock"]
-                                fallback: ""
+                        Rectangle {
+                            visible: !app.query && app.sysUmb && app.monDirty
+                            width: parent.width
+                            height: 46
+                            color: Theme.c.bg_alt
+                            border.width: 1
+                            border.color: Theme.c.fg
+                            GradText {
+                                x: 14
+                                anchors.verticalCenter: parent.verticalCenter
+                                raw: "not applied yet"
+                                font.family: Theme.font; font.pixelSize: 13; color: Theme.c.bright
                             }
+                            Row {
+                                anchors.right: parent.right
+                                anchors.rightMargin: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 6
+                                Block { text: "try it"; on: true; pad: 14; onClicked: app.monTry() }
+                                Block { text: "undo"; onClicked: app.monReset() }
+                            }
+                        }
+                        Hint { visible: !app.query && !!app.sysErr; raw: app.sysErr; color: Theme.c.bright }
+                        SettingRow {
+                            visible: matched && app.mons.length > 1 && !!app.mon
+                            title: "Use this monitor"; keep: true; desc: app.mon?.label ?? ""
+                            tags: "monitor screen display on off disable enable"
+                            Pick {
+                                options: [true, false]; labels: ["on", "off"]
+                                value: app.mon?.enabled
+                                // the last one stays on
+                                onChosen: v => { if (v !== app.mon.enabled && (v || app.mons.filter(m => m.enabled).length > 1)) app.monEdit(app.monSel, { enabled: v }); }
+                            }
+                        }
+                        DropRow {
+                            host: app
+                            visible: matched && !!app.mon?.enabled
+                            title: "Resolution"; tags: "monitor screen display size pixels 1080 1440 4k"
+                            options: {
+                                const seen = [];
+                                for (const m of app.mon?.modes ?? []) { const v = m.w + "x" + m.h; if (!seen.some(o => o.v === v)) seen.push({ v: v, n: m.w + " × " + m.h }); }
+                                return seen;
+                            }
+                            value: app.mon ? app.mon.w + "x" + app.mon.h : ""
+                            onChosen: v => {
+                                const [w, h] = v.split("x").map(Number);
+                                // the fastest it can do there
+                                const best = app.mon.modes.filter(m => m.w === w && m.h === h).sort((a, b) => b.mhz - a.mhz)[0];
+                                app.monEdit(app.monSel, { w: w, h: h, mhz: best.mhz });
+                            }
+                        }
+                        DropRow {
+                            host: app
+                            visible: matched && !!app.mon?.enabled
+                            title: "Refresh rate"; tags: "monitor screen display hz hertz 60 144 fps"
+                            options: (app.mon?.modes ?? []).filter(m => m.w === app.mon.w && m.h === app.mon.h).map(m => ({ v: m.mhz, n: app.hz(m.mhz) }))
+                            value: app.mon?.mhz
+                            onChosen: v => app.monEdit(app.monSel, { mhz: v })
+                        }
+                        SettingRow {
+                            visible: matched && !!app.mon?.enabled
+                            title: "Scale"; desc: "bigger = everything on this monitor gets bigger"
+                            tags: "monitor screen display zoom dpi hidpi"
+                            Pick {
+                                options: [1, 1.25, 1.5, 1.75, 2, 2.5]; labels: options.map(o => o * 100 + "%")
+                                value: app.mon?.scale
+                                onChosen: v => app.monEdit(app.monSel, { scale: v })
+                            }
+                        }
+                        SettingRow {
+                            visible: matched && !!app.mon?.enabled
+                            title: "Rotation"; desc: "for a monitor standing on its side"
+                            tags: "monitor screen display rotate portrait vertical turn"
+                            Pick {
+                                options: ["normal", "90", "180", "270"]; labels: ["0°", "90°", "180°", "270°"]
+                                value: app.mon?.transform
+                                onChosen: v => app.monEdit(app.monSel, { transform: v })
+                            }
+                        }
+                        SettingRow {
+                            visible: matched && !!app.mon?.enabled
+                            title: "Variable refresh"; desc: "the monitor waits for each frame (FreeSync / G-Sync), if it can"
+                            tags: "monitor screen display vrr freesync gsync adaptive sync"
+                            Pick {
+                                options: ["disabled", "fullscreen", "always"]; labels: ["off", "fullscreen", "always"]
+                                value: app.mon?.vrr
+                                onChosen: v => app.monEdit(app.monSel, { vrr: v })
+                            }
+                        }
+                    }
+
+                    // ================= FONTS & CURSOR
+                    Page {
+                        id: pLook
+                        pid: "look"
+                        Hint { visible: !app.query && !!app.sysErr; raw: app.sysErr; color: Theme.c.bright }
+                        Sect {
+                            host: app; title: "Style"
+                            StylePick {
+                                host: app
+                                onChosen: v => { Theme.setStyle(v); app.sysCall(["corners", Theme.settings.round_windows === false ? 0 : Theme.settings.roundness ?? 0]); }
+                            }
+                            SettingRow {
+                                title: "Roundness"; desc: "corners of the bar, cards, popups, buttons and windows"
+                                tags: "round corners radius square soft rounded"
+                                Seg {
+                                    options: [0, 6, 12, 20]; labels: ["square", "soft", "round", "very round"]
+                                    value: Theme.settings.roundness ?? 0
+                                    onChosen: v => { Theme.set("roundness", v); app.sysCall(["corners", Theme.settings.round_windows === false ? 0 : v]); }
+                                }
+                            }
+                            SettingRow {
+                                title: "Round windows too"; desc: "app windows get the same corners; off = only saltator's own things"
+                                tags: "round corners radius windows apps"
+                                Switch {
+                                    on: Theme.settings.round_windows !== false
+                                    onClicked: { const v = !on; Theme.set("round_windows", v); app.sysCall(["corners", v ? Theme.settings.roundness ?? 0 : 0]); }
+                                }
+                            }
+                            SettingRow {
+                                title: "Round screen corners"; desc: "the desktop gets round corners, right under the bar too"
+                                tags: "round corners screen display"
+                                Toggle { key: "screen_corners"; fallback: false }
+                            }
+                            SettingRow {
+                                title: "Weather icons"; desc: "the weather card: pixel art or smooth shapes; auto = like the style"
+                                tags: "weather icons pixel smooth blocky roundy"
+                                Choice { key: "weather_icons"; options: ["auto", "blocky", "roundy"] }
+                            }
+                            SettingRow {
+                                title: "Text gradient"; desc: "text fades from the theme color to white (bar, widgets, popups)"
+                                Toggle { key: "text_gradient" }
+                            }
+                            SettingRow {
+                                title: "Bar gradient"; desc: "meters, progress and visualizer bars fade the same way"
+                                Toggle { key: "bar_gradient" }
+                            }
+                        }
+                        Sect {
+                            host: app; title: "Big clock"
+                            SettingRow {
+                                title: "Line ends"; desc: "the big desktop clock: ends and corners of its digits. font = like the shell font has them"
+                                tags: "clock tall big digits round flat square"
+                                Choice { key: "clock_ends"; options: ["font", "round", "flat"] }
+                            }
+                            SettingRow {
+                                title: "Line thickness"; desc: "the big desktop clock; font = as thick as the shell font"
+                                tags: "clock tall big digits thin bold weight"
+                                Choice { key: "clock_weight"; options: ["thin", "font", "bold"]; fallback: "font" }
+                            }
+                        }
+                        Sect {
+                            host: app; title: "Fonts"
+                            DropRow {
+                                host: app
+                                title: "Shell"; desc: "bar, widgets, launcher, these settings. made for Cozette, other fonts can look less even"
+                                tags: "font text typeface bar cozette"
+                                options: app.allFonts
+                                value: Theme.font
+                                onChosen: v => Theme.set("shell_font", v)
+                                Block { visible: Theme.font !== "CozetteVector"; text: "reset"; onClicked: Theme.set("shell_font", "") }
+                            }
+                            DropRow {
+                                host: app
+                                title: "Apps"; desc: "GTK and Qt apps, and websites that ask for the default font. some apps need a restart"
+                                tags: "font text typeface gtk qt size sans"
+                                options: app.allFonts
+                                value: app.look.app[0]
+                                onChosen: v => app.sysCall(["font", "app", v, app.look.app[1]])
+                                Stepper { value: app.look.app[1]; from: 6; to: 24; onChosen: v => app.sysCall(["font", "app", app.look.app[0], v]) }
+                            }
+                            DropRow {
+                                host: app
+                                title: "Code"; desc: "the fixed-width font apps use for code"
+                                tags: "font text typeface monospace mono"
+                                options: app.monoFonts
+                                value: app.look.mono[0]
+                                onChosen: v => app.sysCall(["font", "mono", v, app.look.mono[1]])
+                                Stepper { value: app.look.mono[1]; from: 6; to: 24; onChosen: v => app.sysCall(["font", "mono", app.look.mono[0], v]) }
+                            }
+                            DropRow {
+                                host: app
+                                id: termRow
+                                readonly property string fam: Theme.settings.term_font || "CozetteVector"
+                                readonly property real size: Theme.settings.term_size || 13
+                                function put(f, s) { Theme.setAll({ term_font: f, term_size: s }); app.sysCall(["font", "term", f, s]); }
+                                title: "Terminal"; desc: "foot and kitty; foot shows it in new windows"
+                                tags: "font text typeface foot kitty size"
+                                options: app.monoFonts
+                                value: fam
+                                onChosen: v => put(v, size)
+                                Stepper { value: termRow.size; from: 6; to: 32; onChosen: v => termRow.put(termRow.fam, v) }
+                            }
+                            SettingRow {
+                                title: "Text size in apps"; desc: "makes the text bigger without scaling the whole monitor"
+                                tags: "font text scale zoom accessibility bigger"
+                                Pick {
+                                    options: [0.9, 1, 1.1, 1.25, 1.5]; labels: options.map(o => Math.round(o * 100) + "%")
+                                    value: app.look.textscale
+                                    onChosen: v => app.sysCall(["textscale", v])
+                                }
+                            }
+                        }
+                        Sect {
+                            host: app; title: "Cursor & icons"
+                            DropRow {
+                                host: app
+                                title: "Cursor"; desc: "apps that are already open may keep the old one until a restart"
+                                tags: "mouse pointer cursor theme color size"
+                                options: (app.look.canFollow ? [{ v: "auto", n: Theme.tr("follows the wallpaper") }] : []).concat(app.look.cursors.map(c => ({ v: c, n: c })))
+                                value: app.look.cursor
+                                onChosen: v => { Theme.set("cursor_theme", v); app.sysCall(["cursor", v, app.look.cursorSize]); }
+                                Stepper { value: app.look.cursorSize; by: 4; from: 16; to: 64; onChosen: v => app.sysCall(["cursor", app.look.cursor, v]) }
+                            }
+                            DropRow {
+                                host: app
+                                title: "App icons"; desc: "icon theme for apps and file managers; the shell follows after a restart"
+                                tags: "icon theme folder"
+                                options: app.look.icons.map(c => ({ v: c, n: c }))
+                                value: app.look.icon
+                                onChosen: v => app.sysCall(["icons", v])
+                            }
+                        }
+                    }
+
+                    // ================= SYSTEM
+                    Page {
+                        id: pSys
+                        pid: "system"
+                        Hint { visible: !app.query && !!app.sysErr; raw: app.sysErr; color: Theme.c.bright }
+                        Sect {
+                            host: app; title: "Default apps"
+                            Repeater {
+                                model: [
+                                    { k: "browser", t: "Browser", d: "links; the browser shortcut opens it too" },
+                                    { k: "files", t: "File manager", d: "folders; the file manager shortcut opens it too" },
+                                    { k: "terminal", t: "Terminal", d: "the terminal shortcut, and terminal apps from the launcher. saltator's own tools stay in foot" },
+                                    { k: "text", t: "Text files", d: "" }, { k: "images", t: "Pictures", d: "" }, { k: "video", t: "Videos", d: "" },
+                                    { k: "music", t: "Music", d: "" }, { k: "pdf", t: "PDF", d: "" }, { k: "mail", t: "Mail links", d: "" }, { k: "archives", t: "Archives", d: "" },
+                                ]
+                                DropRow {
+                                    host: app
+                                    required property var modelData
+                                    readonly property var info: app.sys?.defaults?.[modelData.k] ?? ({ cur: "", apps: [] })
+                                    title: modelData.t; desc: modelData.d
+                                    tags: "default app open with " + modelData.k
+                                    options: info.apps.map(a => ({ v: a.id, n: a.name }))
+                                    value: info.cur
+                                    onChosen: v => {
+                                        if (modelData.k === "terminal") Theme.set("terminal", info.apps.find(a => a.id === v).cmd);
+                                        if (modelData.k === "files") Theme.set("files_app", v);
+                                        app.sysCall(["default", modelData.k, v]);
+                                    }
+                                }
+                            }
+                        }
+                        Sect {
+                            host: app; title: "Autostart"
+                            Hint { raw: "apps that start when you log in. changes count from the next login." }
+                            Repeater {
+                                model: app.sys?.autostart ?? []
+                                SettingRow {
+                                    required property var modelData
+                                    title: modelData.name; keep: true; desc: modelData.cmd
+                                    tags: "autostart startup login start boot"
+                                    Switch { on: modelData.on; onClicked: app.sysCall(["autostart", modelData.on ? "off" : "on", modelData.id]) }
+                                    Block { visible: !modelData.system; text: "remove"; dimmed: true; onClicked: app.sysCall(["autostart", "remove", modelData.id]) }
+                                }
+                            }
+                            Hint { visible: !app.query && !!app.sys && app.sys.autostart.length === 0; raw: "nothing yet" }
+                            DropRow {
+                                host: app
+                                title: "Add an app"; tags: "autostart startup login start boot add"
+                                shown: "pick"; trNames: false
+                                options: app.desktopApps.filter(a => !(app.sys?.autostart ?? []).some(s => s.id === a.id + ".desktop")).map(a => ({ v: a.id, n: a.name }))
+                                onChosen: v => app.sysCall(["autostart", "add", v])
+                            }
+                            SettingRow {
+                                title: "Add a command"; keep: true; desc: "e.g. steam -silent"
+                                tags: "autostart startup login start boot add command"
+                                Field { id: autoCmd; width: 280; implicitHeight: 28; placeholder: "command"; onAccepted: autoAdd.clicked() }
+                                Block { id: autoAdd; height: 28; text: "add"; onClicked: if (autoCmd.text.trim()) { app.sysCall(["autostart", "cmd", "", autoCmd.text.trim()]); autoCmd.clear(); root.forceActiveFocus(); } }
+                            }
+                        }
+                        Sect {
+                            host: app; title: "Games"
+                            SettingRow {
+                                title: "Game mode by itself"; desc: "while a game is fullscreen. no auto lock or screen off, no snow or rain, and what's below"
+                                tags: "game gaming mode automatic fullscreen"
+                                Choice { key: "game_auto"; options: ["games", "fullscreen", "off"]; labels: ["games", "any fullscreen app", "off"]; fallback: "games" }
+                            }
+                            SettingRow {
+                                title: "Hold notifications"; desc: "no popups while you play (critical ones still show), a count afterwards; Mod+N has them all"
+                                tags: "game gaming notifications quiet dnd popups"
+                                Toggle { key: "game_quiet"; fallback: true }
+                            }
+                            SettingRow {
+                                title: "Put widgets to sleep"; desc: "desktop widgets on the game's monitor stop until you're back"
+                                tags: "game gaming widgets performance fps cpu"
+                                Toggle { key: "game_widgets"; fallback: true }
+                            }
+                            SettingRow {
+                                title: "Shortcuts off"; desc: "every key goes to the game, except Mod+Shift+G and the media keys"
+                                tags: "game gaming keys keybinds shortcuts"
+                                Toggle { key: "game_keys"; fallback: false }
+                            }
+                            Hint { raw: "Mod+Shift+G turns game mode with shortcuts off on and off yourself, any time." }
                         }
                     }
 
@@ -1669,233 +2177,233 @@ FloatingWindow {
                     Page {
                         id: pFun
                         pid: "fun"
-
-                        Hint { raw: "harmless jokes for the bar, the desktop and whoever looks at your screen." }
-                        Item { width: 1; height: 4 }
-                        Heading { raw: "BAR" }
-                        SettingRow {
-                            title: "Glitches"; desc: "bar and desktop widget text corrupts into ▓▒░ for a moment now and then (stays in place)"
-                            tags: "glitch distort corrupt horror"
-                            Toggle { key: "glitch"; fallback: false }
-                        }
-                        SettingRow {
-                            id: glitchRow
-                            readonly property int amount: Math.max(10, Theme.settings.glitch_amount ?? 40)
-                            title: "Glitch amount"; desc: "10% = a rare blip on one label .. 100% = bar and widgets glitch almost nonstop"
-                            tags: "glitch strength intensity often"
-                            GradText {
-                                width: 44
-                                anchors.verticalCenter: parent.verticalCenter
-                                horizontalAlignment: Text.AlignRight
-                                raw: glitchRow.amount + "%"
-                                font.family: Theme.font; font.pixelSize: 13; color: Theme.c.bright
+                        Sect {
+                            host: app; title: "Bar"
+                            SettingRow {
+                                title: "Glitches"; desc: "bar and desktop widget text corrupts into ▓▒░ for a moment now and then (stays in place)"
+                                tags: "glitch distort corrupt horror"
+                                Toggle { key: "glitch"; fallback: false }
                             }
-                            Rectangle {
-                                width: 228; height: 22
-                                anchors.verticalCenter: parent.verticalCenter
-                                color: Theme.c.bg
-                                Meter {
-                                    anchors.fill: parent
-                                    anchors.margins: 4
-                                    cells: 20
-                                    muted: Theme.settings.glitch !== true
-                                    value: glitchRow.amount / 100
-                                    onMoved: v => {
-                                        const pct = Math.max(10, Math.round(v * 100));
-                                        if (pct !== glitchRow.amount) Theme.set("glitch_amount", pct);
-                                    }
+                            SettingRow {
+                                id: glitchRow
+                                readonly property int amount: Math.max(10, Theme.settings.glitch_amount ?? 40)
+                                title: "Glitch amount"; desc: "10% = a rare blip on one label .. 100% = bar and widgets glitch almost nonstop"
+                                tags: "glitch strength intensity often"
+                                GradText {
+                                    width: 44
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    horizontalAlignment: Text.AlignRight
+                                    raw: glitchRow.amount + "%"
+                                    font.family: Theme.font; font.pixelSize: 13; color: Theme.c.bright
                                 }
-                            }
-                        }
-                        SettingRow {
-                            title: "Bar text"; desc: "rewrites the bar and desktop widget text (settings stay readable)"
-                            tags: "uwu leet 1337 backwards reverse text owo"
-                            Choice { key: "fun_text"; options: ["off", "uwu", "leet", "backwards"]; labels: ["off", "uwu", "l33t", "sdrawkcab"] }
-                        }
-                        SettingRow {
-                            title: "Haunted bar"; desc: "every few minutes something in the bar misbehaves for a few seconds: the clock runs backwards, the volume climbs to 666, workspaces shuffle"
-                            tags: "haunt ghost spooky clock volume 666"
-                            Toggle { key: "fun_haunt"; fallback: false }
-                            Block { text: "try it"; onClicked: Theme.tryHaunt() }
-                        }
-                        SettingRow {
-                            title: "Mood face"; desc: "a bar widget: a little face that reacts to CPU, RAM and heat. click it"
-                            tags: "mood face emoji kaomoji widget cpu"
-                            Block {
-                                text: Theme.widget("mood") ? "in the bar" : "add to bar"
-                                on: Theme.widget("mood")
-                                onClicked: {
-                                    const l = JSON.parse(JSON.stringify(Theme.layout("bar_layout")));
-                                    if (Theme.widget("mood")) for (const z in l) l[z] = l[z].filter(k => k !== "mood");
-                                    else l.right = ["mood"].concat(l.right || []);
-                                    Theme.set("bar_layout", l);
-                                }
-                            }
-                        }
-                        SettingRow {
-                            title: "Upside down"; desc: "once a day, at a random time, every screen turns upside down for half a minute, apps and all (the mouse doesn't turn with it)"
-                            tags: "flip upside down rotate australia"
-                            Toggle { key: "fun_flip"; fallback: false }
-                            Block { text: "try it"; onClicked: Theme.flip() }
-                        }
-
-                        Item { width: 1; height: 8 }
-                        Heading { raw: "DESKTOP" }
-                        SettingRow {
-                            title: "Activate Linux"; desc: "the unactivated-Windows watermark, bottom right of every screen, above everything (clicks go through)"
-                            tags: "watermark activate windows license joke прикол активация"
-                            Toggle { key: "fun_activate"; fallback: false }
-                        }
-                        SettingRow {
-                            title: "Watermark name"; desc: "what the watermark wants you to activate"
-                            tags: "watermark activate name distro"
-                            Choice { key: "fun_activate_name"; options: ["Linux", "saltator", "distro"]; labels: ["Linux", "saltator", Theme.distro || "distro"] }
-                        }
-                        SettingRow {
-                            title: "Snow"; desc: "pixel snow falls over the wallpaper, behind your windows"
-                            tags: "snow winter christmas new year flakes"
-                            Toggle { key: "fun_snow"; fallback: false }
-                        }
-                        SettingRow {
-                            title: "Rain"; desc: "drops, splashes, puddles and lightning. weather: only when it really rains / snows / thunders where you are (wttr.in, by your IP)"
-                            tags: "rain weather storm thunder lightning puddle"
-                            Choice { key: "fun_rain"; options: ["off", "on", "weather"] }
-                        }
-                        SettingRow {
-                            title: "Seasons"; desc: "winter snow, spring petals, fireflies on summer nights, autumn leaves, bats on Halloween, fireworks at New Year's midnight"
-                            tags: "season leaves petals fireflies halloween bats fireworks new year"
-                            Toggle { key: "fun_season"; fallback: false }
-                        }
-                        SettingRow {
-                            title: "Bouncing logo"; desc: "a logo drifts around the desktop behind your windows and changes color on every wall. hitting a corner counts"
-                            tags: "dvd logo bounce screensaver corner"
-                            Toggle { key: "fun_dvd"; fallback: false }
-                        }
-                        SettingRow {
-                            title: "Cursor trail"; desc: "sparks behind the cursor while it moves over the desktop"
-                            tags: "trail sparkle mouse cursor"
-                            Toggle { key: "fun_trail"; fallback: false }
-                        }
-                        SettingRow {
-                            title: "Guestbook"; desc: "a desktop card anyone at your desk can scribble on; add it in edit widgets"
-                            tags: "guestbook note sticky draw scribble card"
-                            Block { text: "edit widgets"; onClicked: { Theme.settingsOpen = false; Theme.deskEdit = true; } }
-                        }
-
-                        Item { width: 1; height: 8 }
-                        Heading { raw: "SCREENSAVER" }
-                        SettingRow {
-                            title: "Screensaver"; desc: "when you're away, before the lock: pipes, a starfield or falling characters in your colors. any input ends it"
-                            tags: "screensaver idle pipes stars matrix"
-                            Choice { key: "fun_saver"; options: ["off", "pipes", "stars", "matrix"] }
-                        }
-                        SettingRow {
-                            title: "Starts after"; desc: "idle minutes (set it below the auto lock on Lock & idle)"
-                            tags: "screensaver idle minutes"
-                            Choice { key: "fun_saver_after"; options: [1, 2, 5, 10]; labels: ["1m", "2m", "5m", "10m"]; fallback: 5 }
-                            Block { text: "try it"; onClicked: { Theme.settingsOpen = false; if ((Theme.settings.fun_saver ?? "off") === "off") Theme.set("fun_saver", "pipes"); Theme.saverOn = true; } }
-                        }
-
-                        Item { width: 1; height: 8 }
-                        Heading { raw: "PRANKS" }
-                        Hint { raw: "full screen on every monitor; any key or click makes it go away, nothing really happens. also `saltator panic`." }
-                        SettingRow {
-                            title: "Kernel panic"; desc: "a Linux kernel panic, with a few extra lines about too much rice"
-                            tags: "crash panic fake prank kernel"
-                            Block { text: "PANIC"; on: true; onClicked: { Theme.settingsOpen = false; Theme.startPrank("panic"); } }
-                        }
-                        SettingRow {
-                            title: "Blue screen"; desc: "the other operating system's sad face, with a progress counter and a QR code to nowhere"
-                            tags: "bsod blue screen crash prank windows"
-                            Block { text: "BSOD"; on: true; onClicked: { Theme.settingsOpen = false; Theme.startPrank("bsod"); } }
-                        }
-                        SettingRow {
-                            title: "Endless update"; desc: "\"working on updates\" that crawls up to 99% and stays there"
-                            tags: "update prank windows progress"
-                            Block { text: "UPDATE"; on: true; onClicked: { Theme.settingsOpen = false; Theme.startPrank("update"); } }
-                        }
-
-                        Item { width: 1; height: 8 }
-                        Heading { raw: "ACHIEVEMENTS" }
-                        Hint { raw: Object.keys(Theme.ach.got).filter(k => !(Theme.achievementList.find(a => a.id === k) || {}).secret).length + " / " + Theme.achievementList.filter(a => !a.secret).length + " unlocked" }
-                        Hint {
-                            visible: !app.query && Object.keys(Theme.ach.got).some(k => (Theme.achievementList.find(a => a.id === k) || {}).secret)
-                            raw: Theme.achievementList.filter(a => a.secret && Theme.ach.got[a.id]).length + " / " + Theme.achievementList.filter(a => a.secret).length + " secret"
-                        }
-                        // five minutes on this page
-                        Timer { running: app.page === "fun" && !app.query; interval: 300000; onTriggered: Theme.achieve("stillhere") }
-                        Flow {
-                            visible: !app.query
-                            width: parent.width
-                            spacing: 6
-                            Repeater {
-                                model: Theme.achievementList
                                 Rectangle {
-                                    required property var modelData
-                                    readonly property bool got: !!Theme.ach.got[modelData.id]
-                                    visible: !modelData.secret || got || Theme.settings.fun_secret === true
-                                    width: (parent.width - 6) / 2
-                                    height: 46
-                                    color: got ? Theme.c.bg_alt : "transparent"
-                                    border.width: got ? 0 : 1
-                                    border.color: Theme.c.dim
-                                    // its tier's trophy once unlocked, a silhouette before (Theme.achIcon)
-                                    Image {
-                                        x: 8
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        width: 32; height: 32
-                                        smooth: false
-                                        cache: false
-                                        source: Theme.trophyGen > 0 ? "file://" + Theme.achIcon(modelData.id, parent.got) : ""
-                                    }
-                                    Column {
-                                        x: 48
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        width: parent.width - 60
-                                        spacing: 2
-                                        GradText {
-                                            raw: parent.parent.got ? Theme.tr(modelData.name) : "???"
-                                            tr: false
-                                            font.family: Theme.font; font.pixelSize: 13
-                                            color: parent.parent.got ? Theme.c.bright : Theme.c.dim
-                                        }
-                                        GradText {
-                                            width: parent.width
-                                            elide: Text.ElideRight
-                                            raw: modelData.secret && !parent.parent.got ? "secret" : modelData.desc
-                                            font.family: Theme.font; font.pixelSize: 13; color: Theme.c.dim
+                                    width: 228; height: 22; radius: Math.min(11, Theme.roundS)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    color: Theme.c.bg
+                                    Meter {
+                                        anchors.fill: parent
+                                        anchors.margins: 4
+                                        cells: 20
+                                        muted: Theme.settings.glitch !== true
+                                        value: glitchRow.amount / 100
+                                        onMoved: v => {
+                                            const pct = Math.max(10, Math.round(v * 100));
+                                            if (pct !== glitchRow.amount) Theme.set("glitch_amount", pct);
                                         }
                                     }
                                 }
                             }
+                            SettingRow {
+                                title: "Bar text"; desc: "rewrites the bar and desktop widget text (settings stay readable)"
+                                tags: "uwu leet 1337 backwards reverse text owo"
+                                Choice { key: "fun_text"; options: ["off", "uwu", "leet", "backwards"]; labels: ["off", "uwu", "l33t", "sdrawkcab"] }
+                            }
+                            SettingRow {
+                                title: "Haunted bar"; desc: "every few minutes something in the bar misbehaves for a few seconds: the clock runs backwards, the volume climbs to 666, workspaces shuffle"
+                                tags: "haunt ghost spooky clock volume 666"
+                                Toggle { key: "fun_haunt"; fallback: false }
+                                Block { text: "try it"; onClicked: Theme.tryHaunt() }
+                            }
+                            SettingRow {
+                                title: "Mood face"; desc: "a bar widget: a little face that reacts to CPU, RAM and heat. click it"
+                                tags: "mood face emoji kaomoji widget cpu"
+                                Block {
+                                    text: Theme.widget("mood") ? "in the bar" : "add to bar"
+                                    on: Theme.widget("mood")
+                                    onClicked: {
+                                        const l = JSON.parse(JSON.stringify(Theme.layout("bar_layout")));
+                                        if (Theme.widget("mood")) for (const z in l) l[z] = l[z].filter(k => k !== "mood");
+                                        else l.right = ["mood"].concat(l.right || []);
+                                        Theme.set("bar_layout", l);
+                                    }
+                                }
+                            }
+                            SettingRow {
+                                title: "Upside down"; desc: "once a day, at a random time, every screen turns upside down for half a minute, apps and all (the mouse doesn't turn with it)"
+                                tags: "flip upside down rotate australia"
+                                Toggle { key: "fun_flip"; fallback: false }
+                                Block { text: "try it"; onClicked: Theme.flip() }
+                            }
                         }
-
-                        // konami code in the launcher shows this
-                        Item { visible: Theme.settings.fun_secret === true; width: 1; height: 8 }
-                        Heading { visible: !app.query && Theme.settings.fun_secret === true; raw: "SECRET" }
-                        Hint { visible: !app.query && Theme.settings.fun_secret === true; raw: "you found it. ↑↑↓↓←→←→BA" }
-                        SettingRow {
-                            visible: matched && Theme.settings.fun_secret === true
-                            title: "Party mode"; desc: "the whole palette spins round the color wheel"
-                            tags: "party rainbow hue secret"
-                            Toggle { key: "fun_party"; fallback: false }
+                        Sect {
+                            host: app; title: "Desktop"
+                            SettingRow {
+                                title: "Activate Linux"; desc: "the unactivated-Windows watermark, bottom right of every screen, above everything (clicks go through)"
+                                tags: "watermark activate windows license joke прикол активация"
+                                Toggle { key: "fun_activate"; fallback: false }
+                            }
+                            SettingRow {
+                                title: "Watermark name"; desc: "what the watermark wants you to activate"
+                                tags: "watermark activate name distro"
+                                Choice { key: "fun_activate_name"; options: ["Linux", "saltator", "distro"]; labels: ["Linux", "saltator", Theme.distro || "distro"] }
+                            }
+                            SettingRow {
+                                title: "Snow"; desc: "pixel snow falls over the wallpaper, behind your windows"
+                                tags: "snow winter christmas new year flakes"
+                                Toggle { key: "fun_snow"; fallback: false }
+                            }
+                            SettingRow {
+                                title: "Rain"; desc: "drops, splashes, puddles and lightning. weather: only when it really rains / snows / thunders where you are (wttr.in, by your IP)"
+                                tags: "rain weather storm thunder lightning puddle"
+                                Choice { key: "fun_rain"; options: ["off", "on", "weather"] }
+                            }
+                            SettingRow {
+                                title: "Seasons"; desc: "winter snow, spring petals, fireflies on summer nights, autumn leaves, bats on Halloween, fireworks at New Year's midnight"
+                                tags: "season leaves petals fireflies halloween bats fireworks new year"
+                                Toggle { key: "fun_season"; fallback: false }
+                            }
+                            SettingRow {
+                                title: "Bouncing logo"; desc: "a logo drifts around the desktop behind your windows and changes color on every wall. hitting a corner counts"
+                                tags: "dvd logo bounce screensaver corner"
+                                Toggle { key: "fun_dvd"; fallback: false }
+                            }
+                            SettingRow {
+                                title: "Cursor trail"; desc: "sparks behind the cursor while it moves over the desktop"
+                                tags: "trail sparkle mouse cursor"
+                                Toggle { key: "fun_trail"; fallback: false }
+                            }
+                            SettingRow {
+                                title: "Guestbook"; desc: "a desktop card anyone at your desk can scribble on; add it in edit widgets"
+                                tags: "guestbook note sticky draw scribble card"
+                                Block { text: "edit widgets"; onClicked: { Theme.settingsOpen = false; Theme.deskEdit = true; } }
+                            }
                         }
-                        SettingRow {
-                            visible: matched && Theme.settings.fun_secret === true
-                            title: "Screen filter"; desc: "over everything, apps too: an old CRT, sepia film, chunky pixels, or a little drunk. off in game mode"
-                            tags: "filter crt film pixel drunk retro secret shader"
-                            Choice { key: "fun_filter"; options: ["off", "crt", "film", "pixel", "drunk"]; labels: ["off", "crt", "film", "pixel", "drunk"] }
+                        Sect {
+                            host: app; title: "Screensaver"
+                            SettingRow {
+                                title: "Screensaver"; desc: "when you're away, before the lock: pipes, a starfield or falling characters in your colors. any input ends it"
+                                tags: "screensaver idle pipes stars matrix"
+                                Choice { key: "fun_saver"; options: ["off", "pipes", "stars", "matrix"] }
+                            }
+                            SettingRow {
+                                title: "Starts after"; desc: "idle minutes (set it below the auto lock on Lock & idle)"
+                                tags: "screensaver idle minutes"
+                                Choice { key: "fun_saver_after"; options: [1, 2, 5, 10]; labels: ["1m", "2m", "5m", "10m"]; fallback: 5 }
+                                Block { text: "try it"; onClicked: { Theme.settingsOpen = false; if ((Theme.settings.fun_saver ?? "off") === "off") Theme.set("fun_saver", "pipes"); Theme.saverOn = true; } }
+                            }
                         }
-                        SettingRow {
-                            visible: matched && Theme.settings.fun_secret === true
-                            title: "Screen tricks"; desc: "one barrel roll, or 20 seconds of everything mirrored (the mouse stays the right way round)"
-                            tags: "barrel roll mirror spin secret"
-                            Block { text: "barrel roll"; onClicked: Theme.screenFx("roll") }
-                            Block { text: "mirror"; onClicked: { Quickshell.execDetached(["saltator", "mirror", "20"]); Theme.achieve("mirror"); } }
+                        Sect {
+                            host: app; title: "Pranks"
+                            Hint { raw: "full screen on every monitor; any key or click makes it go away, nothing really happens. also `saltator panic`." }
+                            SettingRow {
+                                title: "Kernel panic"; desc: "a Linux kernel panic, with a few extra lines about too much rice"
+                                tags: "crash panic fake prank kernel"
+                                Block { text: "PANIC"; on: true; onClicked: { Theme.settingsOpen = false; Theme.startPrank("panic"); } }
+                            }
+                            SettingRow {
+                                title: "Blue screen"; desc: "the other operating system's sad face, with a progress counter and a QR code to nowhere"
+                                tags: "bsod blue screen crash prank windows"
+                                Block { text: "BSOD"; on: true; onClicked: { Theme.settingsOpen = false; Theme.startPrank("bsod"); } }
+                            }
+                            SettingRow {
+                                title: "Endless update"; desc: "\"working on updates\" that crawls up to 99% and stays there"
+                                tags: "update prank windows progress"
+                                Block { text: "UPDATE"; on: true; onClicked: { Theme.settingsOpen = false; Theme.startPrank("update"); } }
+                            }
                         }
-                        Hint {
-                            visible: !app.query && Theme.settings.fun_secret === true
-                            raw: "there's more. try typing things into the launcher: things you'd say to a computer, or to a bird."
+                        Sect {
+                            host: app; title: "Achievements"
+                            Hint { raw: Object.keys(Theme.ach.got).filter(k => !(Theme.achievementList.find(a => a.id === k) || {}).secret).length + " / " + Theme.achievementList.filter(a => !a.secret).length + " unlocked" }
+                            Hint {
+                                visible: !app.query && Object.keys(Theme.ach.got).some(k => (Theme.achievementList.find(a => a.id === k) || {}).secret)
+                                raw: Theme.achievementList.filter(a => a.secret && Theme.ach.got[a.id]).length + " / " + Theme.achievementList.filter(a => a.secret).length + " secret"
+                            }
+                            // five minutes on this page
+                            Timer { running: app.page === "fun" && !app.query; interval: 300000; onTriggered: Theme.achieve("stillhere") }
+                            Flow {
+                                visible: !app.query
+                                width: parent.width
+                                spacing: 6
+                                Repeater {
+                                    model: Theme.achievementList
+                                    Rectangle {
+                                        required property var modelData
+                                        readonly property bool got: !!Theme.ach.got[modelData.id]
+                                        visible: !modelData.secret || got || Theme.settings.fun_secret === true
+                                        width: (parent.width - 6) / 2
+                                        height: 46
+                                        color: got ? Theme.c.bg_alt : "transparent"
+                                        border.width: got ? 0 : 1
+                                        border.color: Theme.c.dim
+                                        // its tier's trophy once unlocked, a silhouette before (Theme.achIcon)
+                                        Image {
+                                            x: 8
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 32; height: 32
+                                            smooth: false
+                                            cache: false
+                                            source: Theme.trophyGen > 0 ? "file://" + Theme.achIcon(modelData.id, parent.got) : ""
+                                        }
+                                        Column {
+                                            x: 48
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: parent.width - 60
+                                            spacing: 2
+                                            GradText {
+                                                raw: parent.parent.got ? Theme.tr(modelData.name) : "???"
+                                                tr: false
+                                                font.family: Theme.font; font.pixelSize: 13
+                                                color: parent.parent.got ? Theme.c.bright : Theme.c.dim
+                                            }
+                                            GradText {
+                                                width: parent.width
+                                                elide: Text.ElideRight
+                                                raw: modelData.secret && !parent.parent.got ? "secret" : modelData.desc
+                                                font.family: Theme.font; font.pixelSize: 13; color: Theme.c.dim
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            // konami code in the launcher shows this
+                            Item { visible: Theme.settings.fun_secret === true; width: 1; height: 8 }
+                        }
+                        Sect {
+                            host: app; title: "Secret"; off: Theme.settings.fun_secret !== true
+                            Hint { visible: !app.query && Theme.settings.fun_secret === true; raw: "you found it. ↑↑↓↓←→←→BA" }
+                            SettingRow {
+                                visible: matched && Theme.settings.fun_secret === true
+                                title: "Party mode"; desc: "the whole palette spins round the color wheel"
+                                tags: "party rainbow hue secret"
+                                Toggle { key: "fun_party"; fallback: false }
+                            }
+                            SettingRow {
+                                visible: matched && Theme.settings.fun_secret === true
+                                title: "Screen filter"; desc: "over everything, apps too: an old CRT, sepia film, chunky pixels, or a little drunk. off in game mode"
+                                tags: "filter crt film pixel drunk retro secret shader"
+                                Choice { key: "fun_filter"; options: ["off", "crt", "film", "pixel", "drunk"]; labels: ["off", "crt", "film", "pixel", "drunk"] }
+                            }
+                            SettingRow {
+                                visible: matched && Theme.settings.fun_secret === true
+                                title: "Screen tricks"; desc: "one barrel roll, or 20 seconds of everything mirrored (the mouse stays the right way round)"
+                                tags: "barrel roll mirror spin secret"
+                                Block { text: "barrel roll"; onClicked: Theme.screenFx("roll") }
+                                Block { text: "mirror"; onClicked: { Quickshell.execDetached(["saltator", "mirror", "20"]); Theme.achieve("mirror"); } }
+                            }
+                            Hint {
+                                visible: !app.query && Theme.settings.fun_secret === true
+                                raw: "there's more. try typing things into the launcher: things you'd say to a computer, or to a bird."
+                            }
                         }
                     }
 
@@ -1909,6 +2417,16 @@ FloatingWindow {
                             title: "Language"; desc: "shell text: bar, widgets, popups, settings. auto follows $LANG"
                             tags: "language russian english язык русский"
                             Choice { key: "lang"; options: ["auto", "en", "ru"]; labels: ["auto", "English", "Русский"] }
+                        }
+                        SettingRow {
+                            title: "Start guide"; desc: "language, wallpaper, bar, apps and keys, one after the other"
+                            tags: "welcome start guide tour setup help first"
+                            Block { text: "open"; onClicked: { Theme.settingsOpen = false; Theme.welcomeOutput = ""; Theme.welcomeOpen = true; } }
+                        }
+                        SettingRow {
+                            title: "What's new"; desc: "what changed in this version"
+                            tags: "changelog news update version release new"
+                            Block { text: "open"; onClicked: { Theme.settingsOpen = false; Theme.newsOutput = ""; Theme.newsOpen = true; } }
                         }
                         Item { width: 1; height: 10 }
 

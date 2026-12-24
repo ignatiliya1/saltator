@@ -11,7 +11,22 @@ Item {
 
     implicitHeight: 16
 
+    // roundy style: one smooth bar
+    Rectangle {
+        visible: Theme.roundy
+        width: parent.width; height: Math.min(parent.height, 10)
+        anchors.verticalCenter: parent.verticalCenter
+        radius: height / 2
+        color: Theme.c.bg_alt
+        Rectangle {
+            visible: meter.value > 0
+            width: Math.max(height, parent.width * Math.min(1, meter.value)); height: parent.height
+            radius: height / 2
+            color: meter.muted ? Theme.c.dim : Theme.c.fg
+        }
+    }
     Row {
+        visible: !Theme.roundy
         anchors.fill: parent
         spacing: 2
         Repeater {
@@ -20,6 +35,7 @@ Item {
                 required property int index
                 width: (meter.width - (meter.cells - 1) * 2) / meter.cells
                 height: meter.height
+                radius: Math.min(width / 2, Theme.round / 5)
                 // settings.bar_gradient: filled cells fade theme color -> white along the meter
                 color: (index + 0.5) / meter.cells <= meter.value
                     ? (meter.muted ? Theme.c.dim : Theme.barGrad ? Theme.shade(Theme.c.fg, index / Math.max(1, meter.cells - 1)) : Theme.c.fg)

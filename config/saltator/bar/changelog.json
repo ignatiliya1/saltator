@@ -1,0 +1,28 @@
+[
+  {
+    "version": "0.1.9",
+    "date": "2026-12-24",
+    "groups": [
+      { "en": "New", "ru": "Новое", "items": [
+        { "en": "Two shell styles: blocky and roundy. Switch in settings, each remembers its own look", "ru": "Два стиля оболочки: угловатый и круглый. Переключаются в настройках, каждый помнит свой вид" },
+        { "en": "Discord widget: who wrote to you and who is calling, names only. Works with Yapfast too", "ru": "Виджет Discord: кто написал и кто звонит, только имена. Работает и с Yapfast" },
+        { "en": "More looks for desktop widgets: clocks, calendar, stats, now playing, weather, batteries, countdown", "ru": "Больше видов у виджетов: часы, календарь, система, музыка, погода, батареи, отсчёт" },
+        { "en": "Continuum: a visualizer that is one soft shape instead of blocks", "ru": "Continuum: визуализатор одной мягкой волной вместо блоков" },
+        { "en": "Overview of every workspace with pictures of its windows (Super+Tab on Umbriel)", "ru": "Обзор всех рабочих столов с картинками окон (Super+Tab в Umbriel)" },
+        { "en": "Mixer: volume for each app, microphone choice, next sound output", "ru": "Микшер: громкость каждого приложения, выбор микрофона, следующий выход звука" },
+        { "en": "Settings for monitors, fonts, cursor, default apps and autostart", "ru": "Настройки мониторов, шрифтов, курсора, приложений по умолчанию и автозапуска" },
+        { "en": "Dock: any screen edge, drag to reorder, zoom, window previews, badges", "ru": "Док: любой край экрана, порядок перетаскиванием, увеличение, превью окон, счётчики" },
+        { "en": "Game mode turns on by itself when a game starts", "ru": "Игровой режим включается сам, когда запускается игра" },
+        { "en": "Start guide for new installs, also in settings > About", "ru": "Стартовый гид для новых установок, есть и в настройках > О системе" }
+      ] },
+      { "en": "Better", "ru": "Лучше", "items": [
+        { "en": "Settings are tidier: grouped pages with tabs", "ru": "Настройки аккуратнее: страницы по группам, с вкладками" },
+        { "en": "Pictures behind desktop cards, and the opacity slider now fades visualizers", "ru": "Картинки на фоне карточек, а ползунок прозрачности теперь работает и для визуализаторов" },
+        { "en": "Sharper tinted icons, and less memory used", "ru": "Перекрашенные иконки чётче, памяти расходуется меньше" },
+        { "en": "The bar has a new default shape. The old ones are still in settings", "ru": "У панели новая форма по умолчанию. Прежние остались в настройках" },
+        { "en": "The burn wallpaper transition is gone", "ru": "Переход обоев «горение» убран" }
+      ] }
+    ],
+    "thanks": [ { "name": "alsaif-dev", "en": "made the Discord widget", "ru": "автор виджета Discord" } ]
+  }
+]

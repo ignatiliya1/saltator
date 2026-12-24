@@ -17,23 +17,26 @@ built on [Quickshell](https://quickshell.org), for [Umbriel](https://github.com/
 </div>
 
 saltator turns any wallpaper into a two-tone picture and colors the whole desktop from it: bar,
-panels, lock screen, login screen, terminal, visualizer, notifications. Everything is square,
-bordered and set in [Cozette](https://github.com/the-moonwitch/Cozette).
+panels, lock screen, login screen, terminal, visualizer, notifications. Square and bordered by default,
+or round if you prefer, set in [Cozette](https://github.com/the-moonwitch/Cozette).
 
 ## What's in it
 
 - **Bar**: workspaces, media, date, clock, tray, notifications, system stats, volume, network,
   bluetooth, pending updates (click to update in foot) and privacy markers (MIC / CAM / SCR while an
-  app uses the mic, camera or shares the screen). Strip, islands or pills; top, bottom or either side;
+  app uses the mic, camera or shares the screen). Several shapes; top, bottom or either side;
   drag widgets around in settings.
-- **Control panel** (`Super+S`): sound, screen brightness (DDC/CI), night light, Wi-Fi,
+- **Dock**: any screen edge, drag to reorder, zoom, window previews, badges (Settings → Dock).
+- **Overview** (`Super+Tab`, Umbriel): every workspace with pictures of its windows.
+- **Control panel** (`Super+S`): sound with a volume for each app, screen brightness (DDC/CI), night light, Wi-Fi,
   Bluetooth, tools, power.
 - **Launcher** (`Super+R`): apps with categories, calculator (`=`), commands (`>`), clipboard (`/`),
   emoji and kaomoji (`!`), color picker or a hex code to copy (`#`), Spotify (`@`, or `@@` for artists).
 - **Wallpaper picker** (`Super+Shift+W`): 19 palettes or colors from the picture, duotone or original,
   animated wallpapers through mpvpaper.
 - **Desktop widgets**: clock, calendar with tasks and holidays, system meters, now playing, synced
-  lyrics, visualizer, activity grid, weather (now + 3 days from wttr.in, any city). Free placement, rotate and tilt: right-click the desktop → edit widgets.
+  lyrics, visualizer, activity grid, weather (now + 3 days from wttr.in, any city), Discord messages and calls
+  (names only, from notifications; also Yapfast). Most come in several looks. Free placement, rotate and tilt: right-click the desktop → edit widgets.
 - **Date popup**: click the date / clock in the bar for a year of activity as a contribution grid, either
   your PC time or any GitHub user's graph, with your picture.
 - **Lock screen**, idle lock and screen-off, lock on suspend. All done in Quickshell (no hypridle /
@@ -52,8 +55,9 @@ bordered and set in [Cozette](https://github.com/the-moonwitch/Cozette).
   install run `saltator battery-access` once.
 - **Settings** (`Super+,`): change any keybind by pressing the new keys (KDE-style, conflicts are caught),
   add your own shortcuts, and set pointer speed, acceleration, scrolling, key repeat and layouts.
-  Umbriel only; your changes survive saltator updates.
-- **Game mode** (`Super+Shift+G`): every key goes to the game except media keys.
+  Umbriel only; your changes survive saltator updates. Also monitors, fonts, default apps and autostart.
+- **Game mode** (`Super+Shift+G`, or by itself when a game starts): every key goes to the game except media keys.
+- **What's new**: a window after each update (`saltator news` opens it again).
 - **Languages**: English and Russian (Settings → About → Language, or automatically from `$LANG`).
   The installer speaks both too: `L` switches, or start it with `--ru` / `--en`.
 - **Fun** (Settings → Fun): glitching, haunted (the clock runs backwards, volume hits 666) or uwu / l33t /
@@ -240,7 +244,7 @@ saltator on | off                                  switch to saltator / back to 
 [Quickshell](https://quickshell.org) · [Umbriel](https://github.com/noctalia-dev/umbriel) ·
 [Hyprland](https://hyprland.org) · [niri](https://github.com/YaLTeR/niri) · [sway](https://swaywm.org) · [Cozette](https://github.com/the-moonwitch/Cozette) ·
 [awww](https://github.com/LGFae/awww) · [Catppuccin cursors](https://github.com/catppuccin/cursors) · [matugen](https://github.com/InioX/matugen) ·
-[lrclib](https://lrclib.net) for lyrics. Battery protocols from
+[lrclib](https://lrclib.net) for lyrics. The Discord widget is by [alsaif-dev](https://github.com/alsaif-dev). Battery protocols from
 [mchose-linux](https://github.com/alexfrih/mchose-linux), [mchosectl](https://github.com/emanoelqueiroz/mchosectl)
 and [Wireless-Device-Battery-Monitor](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor).
 

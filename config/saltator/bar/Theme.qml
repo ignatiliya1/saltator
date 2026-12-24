@@ -12,7 +12,10 @@ Singleton {
     readonly property var c: partyOn ? partyColors : cFile
     // settings > Mode light: gen.py wrote a light palette (light bg, dark text); highlights fade to black, not white
     readonly property bool light: Qt.color(cFile.bg).hslLightness > 0.5
-    readonly property string font: "CozetteVector"
+    // settings > Style & fonts > roundness: corners of frames, and of the small things inside them
+    readonly property int round: Math.max(0, Math.min(24, settings.roundness ?? 0))
+    readonly property int roundS: Math.round(round * 0.6)
+    readonly property string font: settings.shell_font || "CozetteVector"   // settings > Fonts & cursor
     readonly property string home: Quickshell.env("HOME")
 
     // ~/.config/saltator/settings.json — also read by the `saltator` script (matugen, disabled_apps)
@@ -24,7 +27,7 @@ Singleton {
         show_media: true,
         bar_position: "bottom", // bottom | top | left | right
         bar_floating: false,    // lifted off the screen edge instead of docked to it
-        bar_style: "strip",     // strip (one band) | islands (a box per zone) | pills (a box per widget)
+        bar_style: "chips",     // chips (filled boxes on one band) | strip (one band) | islands (a box per zone) | pills (a box per widget)
         bar_output: "all",      // all | an output name (DP-1 ...): which monitors get a bar
         date_format: "dd.MM.yyyy",
         // bar widgets per zone, in order (settings app > BAR drags them around); GAME / REC badges always lead the left zone
@@ -33,6 +36,10 @@ Singleton {
             center: ["date", "clock"],
             right: ["privacy", "updates", "tray", "notifs", "vol", "net", "bt"],
         },
+        game_auto: "games",     // game mode by itself: games | fullscreen (any fullscreen window) | off
+        game_quiet: true,       // game mode: no notification popups, a count afterwards
+        game_widgets: true,     // game mode: desktop widgets under the game sleep
+        game_keys: false,       // automatic game mode also turns the shortcuts off, like Mod+Shift+G
         dnd: false,             // notification popups muted (critical still shows)
         dnd_mute: true,         // DND also mutes messaging apps' sounds (not during calls)
         // old desktop columns; only read once to build desktop_widgets
@@ -82,8 +89,14 @@ Singleton {
         const o = settings.bar_output;
         return !o || o === "all" || o === name || !Quickshell.screens.some(s => s.name === o);
     }
-    readonly property string barStyle: ["islands", "pills"].includes(settings.bar_style) ? settings.bar_style : "strip"
-    readonly property int barThick: 26   // bar height, or width on a side (same both ways)
+    // the dock, same rule (settings dock_output)
+    function dockOn(name) {
+        const o = settings.dock_output;
+        return !o || o === "all" || o === name || !Quickshell.screens.some(s => s.name === o);
+    }
+    readonly property string barStyle: ["islands", "pills", "chips"].includes(settings.bar_style) ? settings.bar_style : settings.bar_style === "strip" ? "strip" : "chips"
+    readonly property bool barBand: barStyle === "strip" || barStyle === "chips"    // one band under all the widgets
+    readonly property int barThick: barStyle === "chips" ? 32 : 26   // bar height, or width on a side (same both ways)
     // side bar text: one word per line, long ones split at . : (18.12 -> 18/12, VOL 80% -> VOL/80%), max 4 chars
     function stackText(s) {
         const out = [];
@@ -113,7 +126,7 @@ Singleton {
         { key: "uptime", name: "Uptime", desc: "time since boot" },
         { key: "tray", name: "Tray", desc: "app icons; right click for menus" },
         { key: "notifs", name: "Notifications", desc: "count, click for the center" },
-        { key: "vol", name: "Volume", desc: "click for sound, scroll to change" },
+        { key: "vol", name: "Volume", desc: "click for sound, scroll to change, right-click for the next output" },
         { key: "net", name: "Network", desc: "connection name, click for wifi" },
         { key: "bt", name: "Bluetooth", desc: "connected devices, click for bt" },
         { key: "launcher", name: "Apps", desc: "button that opens the launcher" },
@@ -126,23 +139,47 @@ Singleton {
         // cat = edit toolbar group, w = default width, h = default height for cards that stretch (else from content)
         { key: "clock", cat: "time", w: 300, name: "Clock", variant: "normal", desc: "big clock, click for timers" },
         { key: "clock", cat: "time", w: 300, name: "Bare clock", variant: "bare", desc: "just digits, they stretch to the box", preset: { frame: false, bare: true, h: 160, opacity: 0.8 } },
-        { key: "calendar", cat: "time", w: 300, name: "Calendar", desc: "month, holidays, click a day for tasks" },
+        { key: "clock", cat: "time", w: 160, name: "Stacked clock", variant: "stack", desc: "hours over minutes", preset: { look: "stack" } },
+        { key: "clock", cat: "time", w: 300, name: "Clock in words", variant: "words", desc: "twenty past one", preset: { look: "words" } },
+        { key: "clock", cat: "time", w: 300, name: "Binary clock", variant: "binary", desc: "a column of lights per digit", preset: { look: "binary" } },
+        { key: "clock", cat: "time", w: 300, name: "Clock line", variant: "line", desc: "time and date in one row", preset: { look: "line" } },
+        { key: "calendar", cat: "time", w: 300, name: "Calendar", variant: "month", desc: "month, holidays, click a day for tasks" },
+        { key: "calendar", cat: "time", w: 300, name: "Week", variant: "week", desc: "this week in one row", preset: { look: "week" } },
+        { key: "calendar", cat: "time", w: 300, name: "Today", variant: "today", desc: "the day and what is planned", preset: { look: "today" } },
         { key: "text", cat: "time", w: 300, name: "Text", desc: "a line of your own text" },
-        { key: "media", cat: "media", w: 300, name: "Now playing", desc: "cover, seek bar, controls" },
+        { key: "media", cat: "media", w: 300, name: "Now playing", variant: "normal", desc: "cover, seek bar, controls" },
+        { key: "media", cat: "media", w: 240, name: "Cover", variant: "cover", desc: "a big cover; click pauses, scroll skips", preset: { look: "cover" } },
+        { key: "media", cat: "media", w: 340, name: "Now playing line", variant: "line", desc: "one row; click pauses, scroll skips", preset: { look: "line" } },
         { key: "lyrics", cat: "media", w: 300, h: 302, name: "Lyrics", desc: "synced lyrics from lrclib" },
         { key: "cava", cat: "media", w: 300, h: 162, name: "Visualizer", variant: "normal", desc: "blocky cava bars" },
         { key: "cava", cat: "media", w: 300, h: 162, name: "Bare visualizer", variant: "bare", desc: "just the bars, no card behind them", preset: { frame: false } },
+        { key: "cava", cat: "media", w: 300, h: 162, name: "Mirror visualizer", variant: "mirror", desc: "bars from the middle both ways", preset: { look: "mirror", frame: false } },
+        { key: "cava", cat: "media", w: 300, h: 162, name: "Dots visualizer", variant: "dots", desc: "only the tops", preset: { look: "dots", frame: false } },
+        { key: "cava", cat: "media", w: 300, h: 162, name: "Continuum", variant: "continuum", desc: "one soft shape", preset: { look: "continuum", frame: false } },
         { key: "disc", cat: "media", w: 220, name: "Disc", desc: "spinning cover; click pauses, scroll skips", preset: { frame: false } },
-        { key: "stats", cat: "system", w: 300, name: "System", desc: "cpu ram temp disk meters" },
-        { key: "discord", cat: "system", w: 300, name: "Discord DMs", desc: "who messaged or called you, names only" },
-        { key: "batteries", cat: "system", w: 300, name: "Batteries", desc: "every device with a battery" },
-        { key: "weather", cat: "time", w: 300, name: "Weather", desc: "now + 3 days from wttr.in, set a city in the edit bar" },
+        { key: "stats", cat: "system", w: 300, name: "System", variant: "meters", desc: "cpu ram temp disk meters" },
+        { key: "stats", cat: "system", w: 300, name: "System numbers", variant: "numbers", desc: "big numbers in tiles", preset: { look: "numbers" } },
+        { key: "stats", cat: "system", w: 300, name: "System graph", variant: "graph", desc: "cpu and ram over the last minutes", preset: { look: "graph" } },
+        { key: "stats", cat: "system", w: 360, name: "System line", variant: "line", desc: "everything in one row", preset: { look: "line" } },
+        { key: "discord", cat: "system", w: 300, name: "Discord DMs", variant: "list", desc: "who messaged or called you, names only" },
+        { key: "discord", cat: "system", w: 300, name: "Discord faces", variant: "faces", desc: "pictures with a count", preset: { look: "faces" } },
+        { key: "discord", cat: "system", w: 130, name: "Discord count", variant: "count", desc: "one big number", preset: { look: "count" } },
+        { key: "discord", cat: "system", w: 340, name: "Discord line", variant: "line", desc: "one row, takes turns", preset: { look: "line" } },
+        { key: "discord", cat: "system", w: 360, name: "Discord call", variant: "call", desc: "only there while somebody calls", preset: { look: "call" } },
+        { key: "batteries", cat: "system", w: 300, name: "Batteries", variant: "list", desc: "every device with a battery" },
+        { key: "batteries", cat: "system", w: 300, name: "Battery tiles", variant: "tiles", desc: "tiles that fill up", preset: { look: "tiles" } },
+        { key: "weather", cat: "time", w: 300, name: "Weather", variant: "full", desc: "now + 3 days from wttr.in, set a city in the edit bar" },
+        { key: "weather", cat: "time", w: 200, name: "Weather now", variant: "now", desc: "just the current weather", preset: { look: "now" } },
+        { key: "weather", cat: "time", w: 300, name: "Weather days", variant: "days", desc: "just the next days", preset: { look: "days" } },
+        { key: "weather", cat: "time", w: 300, name: "Weather line", variant: "line", desc: "one row", preset: { look: "line" } },
         { key: "blobclock", cat: "time", w: 160, name: "Blob clock", variant: "blob", desc: "analog, click for timers", preset: { frame: false } },
         { key: "blobclock", cat: "time", w: 160, name: "Bare hands", variant: "bare hands", desc: "analog, just hands and four marks", preset: { frame: false, bare: true } },
         { key: "guestbook", cat: "time", w: 300, h: 200, name: "Guestbook", desc: "a sticky note anyone can scribble on" },
         { key: "photo", cat: "media", w: 260, h: 260, name: "Photo frame", desc: "a picture you pick, rounded corners", preset: { round: 18 } },
         { key: "note", cat: "time", w: 280, name: "Notes", desc: "a todo list: click an item to tick it" },
-        { key: "countdown", cat: "time", w: 300, name: "Countdown", desc: "days / hours until a date you set" },
+        { key: "countdown", cat: "time", w: 300, name: "Countdown", variant: "normal", desc: "days / hours until a date you set" },
+        { key: "countdown", cat: "time", w: 200, name: "Big countdown", variant: "big", desc: "one huge number", preset: { look: "big" } },
+        { key: "countdown", cat: "time", w: 300, name: "Countdown line", variant: "line", desc: "one row", preset: { look: "line" } },
         { key: "quote", cat: "time", w: 340, name: "Quote", desc: "a line from your quotes file, new every day" },
         // lock screen only (bar/lock.qml): the add list shows them there
         { key: "pass", cat: "lock", w: 380, name: "Password", desc: "where you type it: dots, wrong / checking", lockOnly: true, preset: { frame: false, h: 52 } },
@@ -192,13 +229,22 @@ Singleton {
     function deskVariants(key) { return deskWidgets.filter(w => w.key === key); }
     // a card's kind: the one whose preset's bare / frame it has (bare clocks set both, so bare is asked first)
     function deskVariantOf(inst) {
-        const vs = deskVariants(inst.key);
+        const all = deskVariants(inst.key);
+        // looks (Look*.qml) are named by the card, the older kinds go by bare / frame
+        const look = inst.look ? all.find(v => v.preset?.look === inst.look) : null;
+        if (look) return look;
+        const vs = all.filter(v => !v.preset?.look);
         const has = (v, k) => v.preset?.[k] !== undefined && v.preset[k] === (inst[k] ?? (k === "frame"));
         return vs.find(v => has(v, "bare")) ?? vs.find(v => v.preset?.bare === undefined && (inst.bare ?? false) === false && has(v, "frame"))
             ?? vs.find(v => !v.preset?.bare && v.preset?.frame === undefined) ?? vs[0];
     }
     function setDeskVariant(id, v) {
-        editDesk(id, Object.assign({ bare: false, frame: true, opacity: 1, h: v.h || 0 }, v.preset || {}));
+        const w = deskList.find(d => d.id === id), was = w ? deskVariantOf(w) : null;
+        const looks = !!v.preset?.look || !!was?.preset?.look;
+        // cards whose kinds don't care about the frame keep theirs
+        const free = !!w && deskVariants(w.key).every(k => k.preset?.frame === undefined);
+        editDesk(id, Object.assign({ bare: false, frame: free ? w.frame ?? true : true, opacity: free ? w.opacity ?? 1 : 1, h: v.h || 0, look: "" },
+            looks ? { w: v.w } : {}, v.preset || {}));
     }
     function deskInfo(key) { return deskWidgets.find(w => w.key === key) || { key: key, w: 300, name: key }; }
     function newDesk(key, extra) {
@@ -352,9 +398,12 @@ Singleton {
             .filter(id => !!DesktopEntries.byId(id)).slice(0, 6);
     }
     function setDockPins(list) { set("dock_apps", list); }
+    // a command in the terminal picked in settings > System (`saltator term` knows how each one takes it)
+    function inTerm(cmd) { return ["saltator", "term"].concat(cmd); }
     readonly property int dockIcon: Math.max(20, Math.min(72, settings.dock_icon ?? 36))
     readonly property string dockPos: ["top", "left", "right"].includes(settings.dock_position) ? settings.dock_position : "bottom"
-    readonly property int dockRoom: settings.dock === "always" ? dockIcon + 40 : 0
+    readonly property int dockRoom: settings.dock === "always" ? dockIcon + (dockJoined ? 32 : 40) : 0
+    readonly property bool dockJoined: settings.dock_joined === true        // sits on the edge itself, not a bit above it
     // editor "test": clocks run through 00:00, 11:11 ... 99:99 so erased bits that only show at some hours turn up
     property bool clockTest: false
     property int clockTestDigit: 0
@@ -368,10 +417,14 @@ Singleton {
 
     // photo frame: pick its picture with zenity. The editor (an overlay) would cover the dialog: it closes meanwhile
     property string deskPick: ""
+    property string deskPickKey: "file"  // file = the photo card's picture, bgFile = the one behind a card
+    property string deskPickOut: ""      // bgFile: the editor on this screen comes back with the card's picture bar open
     property bool pickBack: false
     readonly property bool picking: picker.running
-    function pickImage(id) {
+    function pickImage(id, key, out) {
         if (picker.running) return;
+        deskPickKey = key || "file";
+        deskPickOut = out || "";
         deskPick = id;
         pickBack = deskEdit;
         deskEdit = false;
@@ -384,10 +437,21 @@ Singleton {
         stdout: StdioCollector {
             onStreamFinished: {
                 const p = text.trim();
-                if (p) theme.editDesk(theme.deskPick, { file: p });
+                if (p && theme.deskPickKey === "bgFile") {
+                    // a see-through card would hide it
+                    const was = theme.deskList.find(w => w.id === theme.deskPick);
+                    theme.editDesk(theme.deskPick, { bgFile: p, opacity: (was?.opacity ?? 1) < 0.2 ? 1 : was?.opacity ?? 1 });
+                } else if (p) theme.editDesk(theme.deskPick, { file: p });
                 if (theme.pickBack) theme.deskEdit = true;
             }
         }
+    }
+    // cards that can have a picture behind them: framed ones, except the photo frame (it is one)
+    function canBack(w) { return !!w && (w.frame ?? true) && !w.bare && w.key !== "photo" && w.key !== "disc"; }
+    function backAll(from) {
+        // cards made see-through on purpose stay that way
+        setDeskList(deskList.map(w => !canBack(w) || from.bgFile && (w.opacity ?? 1) < 0.2 ? w
+            : Object.assign({}, w, { bgFile: from.bgFile ?? "", bgDark: from.bgDark ?? 0.55 })));
     }
     // quote card: one per line in this file ("words — who"); made with a few on first use
     readonly property string quotesFile: home + "/.config/saltator/quotes.txt"
@@ -533,6 +597,12 @@ Singleton {
         const to = light ? 0 : 255;
         return "#" + rgb.map(v => Math.round(v + (to - v) * k).toString(16).padStart(2, "0")).join("");
     }
+    // a color on the way from a to b (plain hex)
+    function between(a, b, t) {
+        const p = c => { const h = String(c).slice(-6); return [0, 2, 4].map(i => parseInt(h.substr(i, 2), 16)); };
+        const x = p(a), y = p(b);
+        return "#" + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, "0")).join("");
+    }
     // plain object, mutated in place: reading it from bindings never notifies (a counter property looped)
     readonly property var gradStore: ({ map: {}, size: 0 })
     // span: how many characters the full fade covers (0 = the whole string; elided text passes what fits)
@@ -561,6 +631,25 @@ Singleton {
 
     function set(key, value) { setAll({ [key]: value }); }
     // several keys in one write
+    // ---- the two styles (settings > Style & fonts): blocky = square, outlined, pixels; roundy = soft and filled.
+    // each is a set of ordinary settings, remembered when you leave it, so switching back and forth loses nothing
+    readonly property bool roundy: settings.style === "roundy"
+    readonly property bool screenCorners: settings.screen_corners === true
+    readonly property color line: roundy ? c.bg_alt : c.fg         // around cards and popups
+    readonly property var stylePresets: ({
+        blocky: { roundness: 0, bar_style: "chips", dock_joined: false, dock_opacity: 72, dock_outline: true, clock_ends: "font", screen_corners: false },
+        roundy: { roundness: 12, bar_style: "chips", bar_floating: false, bar_width: "full", dock_joined: true, dock_opacity: 100, dock_outline: false, dock_radius: 18, clock_ends: "round", screen_corners: true },
+    })
+    function setStyle(name) {
+        const was = roundy ? "roundy" : "blocky";
+        if (name === was) return;
+        const keep = {}, patch = {};
+        for (const k of ["roundness", "bar_style", "bar_floating", "bar_width", "dock_joined", "dock_opacity", "dock_outline", "dock_radius", "clock_ends", "screen_corners"])
+            keep[k] = settings[k] ?? null;
+        const next = (settings.style_saved ?? {})[name] ?? stylePresets[name];
+        for (const k in next) patch[k] = next[k] ?? undefined;
+        setAll(Object.assign(patch, { style: name, style_saved: Object.assign({}, settings.style_saved, { [was]: keep }) }));
+    }
     function setAll(patch) {
         const next = Object.assign({}, settings, patch);
         settings = next;
@@ -571,6 +660,23 @@ Singleton {
     property string open: ""
     // the settings app is a normal window, not a per-output popup
     property bool settingsOpen: false
+    property bool welcomeOpen: false   // start guide (Guide.qml)
+    property string welcomeOutput: ""
+    property bool newsOpen: false      // what's new after an update (News.qml)
+    property string newsOutput: ""
+    property int overviewStep: 0       // Mod+Tab while the overview is open
+    // new monitor settings being tried (MonitorAsk.qml asks): seconds left to answer
+    property int monLeft: 0
+    function monAnswer(what) {      // "keep" or "revert"
+        if (!monLeft) return;
+        monLeft = 0;
+        monProc.command = ["python3", "-I", home + "/.config/saltator/syscfg.py", what];
+        monProc.running = true;
+    }
+    Process { id: monProc; onExited: monOpen.restart() }
+    Timer { interval: 1000; repeat: true; running: theme.monLeft > 0; onTriggered: if (--theme.monLeft === 0) monOpen.restart() }
+    // back to the settings once the monitors have settled
+    Timer { id: monOpen; interval: 1800; onTriggered: { theme.settingsPage = "monitors"; theme.settingsOpen = true; } }
     property string settingsPage: "bar"
     property string launcherMode: ""   // prefilled launcher query ("=" calc, ">" command, "/" clipboard)
     property string launcherCat: "all" // launcher category tab, remembered between opens
@@ -589,6 +695,8 @@ Singleton {
     property int tintSerial: 0
     property var tintQueue: ({})
     property var tintTried: ({})    // once per run: an icon magick can't read isn't retried on every reload
+    property var tintDone: ({})     // the script had its go at these
+    property var tintNow: []
     function requestTint(src, hex, out) {
         if (!src || tintTried[out]) return;
         tintTried[out] = true;
@@ -603,13 +711,14 @@ Singleton {
             const jobs = Object.values(theme.tintQueue);
             if (!jobs.length) return;
             theme.tintQueue = {};
+            theme.tintNow = jobs.map(j => j[2]);
             tintProc.command = ["python3", "-I", theme.home + "/.config/saltator/icontint.py"].concat([].concat(...jobs));
             tintProc.running = true;
         }
     }
     Process {
         id: tintProc
-        onExited: theme.tintSerial++
+        onExited: { for (const o of theme.tintNow) theme.tintDone[o] = true; theme.tintSerial++; }
     }
 
     // launcher usage counts (desktop entry id -> launches). kept here because the launcher window is destroyed
@@ -825,7 +934,10 @@ Singleton {
 
     // secret screen filter (fun_filter): an Umbriel screen effect on every output, off in game mode
     // (a screen effect redraws every frame, which costs games their direct scanout)
-    property bool gameMode: false
+    property bool gameMode: false      // Mod+Shift+G, or a fullscreen game (shell.qml)
+    property string gameOutput: ""     // monitor the fullscreen game is on
+    // its desktop widgets sleep (settings game_widgets): nobody sees them
+    function deskAsleep(out) { return gameMode && gameOutput !== "" && gameOutput === out && settings.game_widgets !== false; }
     readonly property string filterWanted: settings.fun_secret === true && !gameMode && ["crt", "drunk", "film", "pixel"].includes(settings.fun_filter) ? settings.fun_filter : "off"
     property string filterApplied: ""
     onFilterWantedChanged: filterApply.restart()
@@ -1133,6 +1245,7 @@ Singleton {
 
     // on-screen display for volume / brightness keys (Osd.qml); serial bumps re-show it
     property string osdKind: ""
+    property string osdText: ""     // kind "device"
     property int osdValue: 0
     property bool osdMuted: false
     property int osdSerial: 0

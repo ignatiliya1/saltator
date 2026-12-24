@@ -131,13 +131,15 @@ PanelWindow {
         implicitWidth: col.implicitWidth + 24
         implicitHeight: col.implicitHeight + 24
         color: Theme.c.outer
+        radius: Theme.round
 
         Rectangle {
             anchors.fill: parent
             anchors.margins: 2
             color: Theme.c.bg
+            radius: Math.max(0, Theme.round - 2)
             border.width: 2
-            border.color: Theme.c.fg
+            border.color: Theme.line
 
             Column {
                 id: col
@@ -264,7 +266,7 @@ PanelWindow {
                                 model: pop.weeks[wk.index]
                                 Rectangle {
                                     required property var modelData
-                                    width: pop.cell; height: pop.cell
+                                    width: pop.cell; height: pop.cell; radius: Math.min(width / 3, Theme.round / 5)
                                     visible: modelData !== null
                                     color: pop.levelColor(modelData?.l ?? 0)
                                     border.width: dayArea.containsMouse ? 1 : 0

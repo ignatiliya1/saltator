@@ -35,14 +35,28 @@ PanelWindow {
     Rectangle {
         anchors.fill: parent
         color: Theme.c.outer
+        radius: Theme.round
         Rectangle {
             anchors.fill: parent
             anchors.margins: 2
             color: Theme.c.bg
+            radius: Math.max(0, Theme.round - 2)
             border.width: 2
-            border.color: Theme.c.fg
+            border.color: Theme.line
 
+            // `saltator audio next`: the device's name instead of a meter
+            GradText {
+                visible: Theme.osdKind === "device"
+                anchors.fill: parent
+                anchors.margins: 14
+                verticalAlignment: Text.AlignVCenter
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                raw: Theme.osdText; tr: false
+                font.family: Theme.font; font.pixelSize: 13; font.bold: true; color: Theme.c.fg
+            }
             Row {
+                visible: Theme.osdKind !== "device"
                 anchors.fill: parent
                 anchors.leftMargin: 14
                 anchors.rightMargin: 14

@@ -1,6 +1,9 @@
 // "17:10" that fills whatever box it gets: digits are rounded strokes of one thickness, so a tall box gives
-// tall thin numbers instead of fat ones (bare desktop clock)
+// tall thin numbers instead of fat ones (bare desktop clock).
+// another shell font than Cozette (settings > Fonts & cursor): its own digits in a box of normal proportions, in a
+// tall one these drawn digits with that font's stroke width, ends and shapes (digits.py)
 import QtQuick
+import Quickshell.Io
 import "warp.js" as Warp
 
 Item {
@@ -15,6 +18,30 @@ Item {
     property real ox: 0         // the card's top-left on the screen
     property real oy: 0
     property point off: Qt.point(0, 0)      // where this item sits inside the card
+
+    readonly property bool own: /^cozette/i.test(Theme.font)
+    property var glyphs: null       // digits.py output; null = the drawn ones
+    property bool ready: own
+    readonly property string ends: Theme.settings.clock_ends ?? "font"         // font, round, flat
+    readonly property string weight: Theme.settings.clock_weight ?? "font"     // thin, font, bold
+    onEndsChanged: c.requestPaint()
+    onWeightChanged: c.requestPaint()
+    function fetch() { if (own) { glyphs = null; ready = true; } else read.running = true; c.requestPaint(); }
+    onOwnChanged: fetch()
+    Connections { target: Theme; function onFontChanged() { read.running = false; Qt.callLater(tall.fetch); } }
+    Component.onCompleted: fetch()
+    Process {
+        id: read
+        command: ["python3", "-I", Theme.home + "/.config/saltator/digits.py", Theme.font]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (tall.own) return;
+                try { tall.glyphs = JSON.parse(text); } catch (e) { tall.glyphs = null; }
+                tall.ready = true;
+                c.requestPaint();
+            }
+        }
+    }
 
     onTimeChanged: c.requestPaint()
     onTintChanged: c.requestPaint()
@@ -32,21 +59,26 @@ Item {
     }
 
     // strokes of one digit in a w x h box: [{p: [[x, y, sharp?]...], closed}]
-    function shape(ch, w, h) {
+    function shape(ch, w, h, look) {
         const r = Math.min(w / 2, h / 8), m = h / 2, c = h * 0.42, s = r + h * 0.05;
         const box = (a, b) => ({ closed: true, p: [[0, a], [w, a], [w, b], [0, b]] });
         const line = (...p) => ({ closed: false, p: p });
         switch (ch) {
-        case "0": return [box(0, h)];
-        case "1": return [line([w * 0.15, Math.min(w * 0.55, h * 0.2)], [w * 0.65, 0, 1], [w * 0.65, h])];
+        case "0": return look.zero === "slash" ? [box(0, h), { closed: false, round: true, p: [[0, h * 0.58], [w, h * 0.42]] }]
+                       : look.zero === "dot" ? [box(0, h), line([w / 2, h * 0.46], [w / 2, h * 0.54])] : [box(0, h)];
+        case "1": if (look.foot1) return [line([0, Math.min(w * 0.5, h * 0.2)], [w * 0.5, 0, 1], [w * 0.5, h]), line([0, h], [w, h])];
+            return [line([w * 0.15, Math.min(w * 0.55, h * 0.2)], [w * 0.65, 0, 1], [w * 0.65, h])];
         case "2": return [line([0, s], [0, 0], [w, 0], [w, h * 0.5], [0, h * 0.68], [0, h, 1], [w, h])];
         case "3": return [line([0, s], [0, 0], [w, 0], [w, m], [w * 0.3, m]), line([w * 0.3, m], [w, m], [w, h], [0, h], [0, h - s])];
-        case "4": return [line([w * 0.72, h], [w * 0.72, 0, 1], [0, h * 0.7, 1], [w, h * 0.7])];
+        case "4": if (look.open4) return [line([w * 0.6, 0], [0, h * 0.72, 1], [w, h * 0.72]), line([w * 0.72, h * 0.45], [w * 0.72, h])];
+            return [line([w * 0.72, h], [w * 0.72, 0, 1], [0, h * 0.7, 1], [w, h * 0.7])];
         case "5": return [line([w, 0], [0, 0, 1], [0, c + s], [0, c + s]), line([0, c + s], [0, c], [w, c], [w, h], [0, h], [0, h - s])];
-        case "6": return [box(c, h), line([0, c + s], [0, 0], [w, 0], [w, s])];
+        case "6": if (look.straight6) return [box(c, h), line([w * 0.75, 0], [0, h * 0.45], [0, h * 0.65])];
+            return [box(c, h), line([0, c + s], [0, 0], [w, 0], [w, s])];
         case "7": return [line([0, 0], [w, 0, 1], [w * 0.3, h])];
         case "8": return [box(0, m), box(m, h)];
-        case "9": return [box(0, h - c), line([w, h - c - s], [w, h], [0, h], [0, h - s])];
+        case "9": if (look.straight9) return [box(0, h - c), line([w * 0.25, h], [w, h * 0.55], [w, h * 0.35])];
+            return [box(0, h - c), line([w, h - c - s], [w, h], [0, h], [0, h - s])];
         }
         return [];
     }
@@ -76,7 +108,7 @@ Item {
         return out;
     }
     // walks along points and returns the line hw to the left of them; round on the outside of corners
-    function beside(p, hw, closed) {
+    function beside(p, hw, closed, square) {
         const n = p.length, out = [], dir = (a, b) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; };
         for (let i = 0; i < n; i++) {
             const q = p[i], first = !closed && i === 0, last = !closed && i === n - 1;
@@ -91,6 +123,10 @@ Item {
                 out.push([q[0] + (d[1] + f[1]) * s, q[1] - (d[0] + f[0]) * s]);
                 continue;
             }
+            if (square && dot > -0.5) {             // a sharp corner
+                out.push([q[0] + (d[1] + f[1]) * hw / (1 + dot), q[1] - (d[0] + f[0]) * hw / (1 + dot)]);
+                continue;
+            }
             const a0 = Math.atan2(-d[0], d[1]), da = Math.atan2(turn, dot), N = Math.max(2, Math.ceil(da / 0.12));
             for (let j = 0; j <= N; j++) out.push([q[0] + hw * Math.cos(a0 + da * j / N), q[1] + hw * Math.sin(a0 + da * j / N)]);
         }
@@ -102,11 +138,17 @@ Item {
         return out;
     }
     // closed outlines of one stroke, all turning the same way (holes the other way), so overlaps stay filled
-    function outlines(st, r, hw) {
-        const p = flat(st, r), l = beside(p, hw, st.closed), rev = beside(p.slice().reverse(), hw, st.closed);
+    function outlines(st, r, hw, sq) {
+        const square = sq && !st.round, p = flat(st, r);
+        if (square && !st.closed) for (const [i, j] of [[0, 1], [p.length - 1, p.length - 2]]) {    // cut flat, as far out as a round end
+            const l = Math.hypot(p[i][0] - p[j][0], p[i][1] - p[j][1]);
+            p[i] = [p[i][0] + (p[i][0] - p[j][0]) / l * hw, p[i][1] + (p[i][1] - p[j][1]) / l * hw];
+        }
+        const l = beside(p, hw, st.closed, square), rev = beside(p.slice().reverse(), hw, st.closed, square);
         const area = q => { let s = 0; for (let i = 0; i < q.length; i++) { const a = q[i], b = q[(i + 1) % q.length]; s += a[0] * b[1] - b[0] * a[1]; } return s; };
         const way = (q, plus) => area(q) > 0 === plus ? q : q.reverse();
         if (st.closed) return Math.abs(area(l)) > Math.abs(area(rev)) ? [way(l, true), way(rev, false)] : [way(rev, true), way(l, false)];
+        if (square) return [way(l.concat(rev), true)];
         return [way(l.concat(cap(p[p.length - 1], l[l.length - 1], hw), rev, cap(p[0], rev[rev.length - 1], hw)), true)];
     }
 
@@ -129,11 +171,14 @@ Item {
         onPaint: {
             const g = getContext("2d"), W = tall.width, H = tall.height, time = tall.time;
             g.reset();
-            if (W < 20 || H < 12 || time.length < 5) return;
+            if (W < 20 || H < 12 || time.length < 5 || !tall.ready) return;
             // 4 digits, a half-digit gap inside each pair and around the colon
-            const d = W / 6.3, lw = Math.min(d * 0.27, H * 0.12);
+            const u = W / 6.3, ul = Math.min(u * 0.27, H * 0.12), font = tall.glyphs, look = Object.assign({}, font?.look, tall.ends === "font" ? {} : { square: tall.ends === "flat", boxy: false }),
+                thick = ({ thin: 0.6, bold: 1.4 })[tall.weight] ?? 1;
+            // a font brings its own stroke width; the digits stay as wide as they are
+            const lw = Math.min((font ? (u + ul) * Math.max(0.1, Math.min(0.42, font.pen / font.w)) : ul) * thick, (u + ul) * 0.45, H * 0.16), d = u + ul - lw;
             const h = H - lw - 2, oy = lw / 2 + 1;
-            const r = Math.max(0, Math.min(d / 2, h / 8) - 0.01);
+            const r = Math.max(0, Math.min(d / 2, h / 8) * (look.boxy ? 0.25 : 1) - 0.01);
             const dx = tall.ox - px0, dy = tall.oy - py0;
             const at = (x, y) => { const q = tall.put(x, y); return [q[0] + dx, q[1] + dy]; };
             // the fade goes left to right on the card: across its leaning up-down lines, squeezed at the far end
@@ -149,9 +194,12 @@ Item {
                 q.forEach((p, i) => { const s = at(x + p[0], y + p[1]); if (i) g.lineTo(s[0], s[1]); else g.moveTo(s[0], s[1]); });
                 g.closePath();
             };
-            const x0 = (W - 6 * d) / 2, gaps = [0, 1.5, 3.5, 5];
+            const x0 = (W - 6 * u) / 2 + (u - d) / 2, gaps = [0, 1.5, 3.5, 5];
+            const sx = font ? Math.min((u + ul) / font.w, (H - 2) / font.h) : 0, sy = font ? (H - 2) / font.h : 0;
+            const plain = font && tall.ends === "font" && thick === 1 && sy < sx * 1.6;    // close enough to the font's proportions for the real thing
             [0, 1, 3, 4].forEach((n, i) => {
-                for (const st of tall.shape(time[n], d, h)) for (const q of tall.outlines(st, r, lw / 2)) draw(q, x0 + gaps[i] * d, oy);
+                if (plain) for (const q of font.d[time[n]] ?? []) draw(q.map(v => [v[0] * sx, v[1] * sy]), x0 + gaps[i] * u + d / 2, 1);
+                else for (const st of tall.shape(time[n], d, h, look)) for (const q of tall.outlines(st, r, lw / 2, look.square)) draw(q, x0 + gaps[i] * u, oy);
             });
             for (const y of [0.36, 0.64]) {
                 const q = [];
