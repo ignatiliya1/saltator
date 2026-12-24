@@ -1,5 +1,21 @@
 [
   {
+    "version": "0.1.10",
+    "date": "2026-12-24",
+    "groups": [
+      { "en": "Fixed", "ru": "Исправлено", "items": [
+        { "en": "Empty desktop after login on fresh installs", "ru": "Пустой рабочий стол после входа на новых установках" },
+        { "en": "Umbriel builds on computers with little memory, and the installer says so if it couldn't install it", "ru": "Umbriel собирается на компьютерах с малым объёмом памяти, а установщик сообщает, если поставить его не вышло" },
+        { "en": "Sound on a minimal Arch install", "ru": "Звук на минимальной установке Arch" },
+        { "en": "Umbriel's key list no longer covers the start guide", "ru": "Список клавиш Umbriel больше не закрывает стартовый гид" },
+        { "en": "Battery access on Void, and trophy pictures that stayed blank", "ru": "Доступ к батареям на Void и пустые картинки трофеев" }
+      ] },
+      { "en": "Better", "ru": "Лучше", "items": [
+        { "en": "On Arch, Umbriel comes from the official repos, no AUR helper needed", "ru": "На Arch Umbriel ставится из официальных репозиториев, помощник AUR не нужен" }
+      ] }
+    ]
+  },
+  {
     "version": "0.1.9",
     "date": "2026-12-24",
     "groups": [

@@ -518,7 +518,7 @@ print(",".join(a["id"] for a in d.get("apps", d) if on and a.get("installed") an
     batteries) quickshell ipc -p "$BARQML" call saltator batteries ;;
     battery-access)
         # once: let the battery widget ask wireless mice / headsets / keyboard dongles (hidbattery.py)
-        sudo install -m 644 "$SALTATOR/70-saltator-batteries.rules" /etc/udev/rules.d/70-saltator-batteries.rules &&
+        sudo install -Dm 644 "$SALTATOR/70-saltator-batteries.rules" /etc/udev/rules.d/70-saltator-batteries.rules &&
             sudo udevadm control --reload &&
             sudo udevadm trigger --subsystem-match=hidraw --action=change &&
             echo "saltator: done, the battery widget reads them within a minute" ;;

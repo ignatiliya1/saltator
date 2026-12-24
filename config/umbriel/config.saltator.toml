@@ -4,6 +4,7 @@
 # Check with: umbriel config validate
 
 [general]
+show_cheatsheet = false   # Mod+Shift+/ opens it; at login it would cover the start guide
 autostart = [
   "bash -c 'wl-paste --type text --watch cliphist store'",
   "bash -c 'wl-paste --type image --watch cliphist store'",

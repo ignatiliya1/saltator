@@ -7,6 +7,7 @@
   add --ru or --en to pick the language (default: from $LANG; L switches it in the TUI)
 """
 import os
+import pwd
 import re
 import select
 import shutil
@@ -760,9 +761,14 @@ def install_packages(app):
         return install_packages_native(app)
     say("Packages")
     miss = app.missing()
+    # a bare Arch has no sound server for apps; PulseAudio users keep theirs (the two conflict)
+    if not {"pipewire-pulse", "pulseaudio", "pulse-native-provider"} & app.installed:
+        miss.append("pipewire-pulse")
     if not miss:
         note("everything is installed")
         return
+    # in Arch's own repos since 1.1: no AUR build (it wants a lot of memory). An installed -git one stays
+    miss = ["umbriel" if p == "umbriel-git" and "umbriel" in app.repo else p for p in miss]
     repo = [p for p in miss if p in app.repo]
     aur = [p for p in miss if p not in app.repo]
     if repo:
@@ -812,6 +818,26 @@ def install_packages_native(app):
     app.refresh()
 
 
+def build_jobs():
+    """compilers at once: one per core, but each may want ~1.5 GB (a small laptop runs out and the kernel kills them)"""
+    cores = os.cpu_count() or 2
+    try:
+        mem = {k: int(v.split()[0]) for k, v in (ln.split(":") for ln in open("/proc/meminfo"))}
+        return max(1, min(cores, mem["MemAvailable"] // 1_500_000))
+    except (OSError, ValueError, KeyError):
+        return max(1, cores // 2)
+
+
+def compile_meson(bdir):
+    jobs = build_jobs()
+    if sh(["meson", "compile", "-C", bdir, "-j", str(jobs)]):
+        return True
+    if jobs == 1:
+        return False
+    note("trying again, one file at a time (needs less memory)", B)
+    return sh(["meson", "compile", "-C", bdir, "-j", "1"])
+
+
 def build_umbriel():
     say("Umbriel (from source)")
     src = f"{BUILD}/umbriel"
@@ -828,7 +854,7 @@ def build_umbriel():
             "-Dinit=" + ("systemd" if DISTRO == "fedora" else "none"), "-Dtests=disabled", "-Dharness=disabled"]
     bdir = f"{src}/build"
     ok = sh(["meson", "setup", *(["--reconfigure"] if os.path.isdir(bdir) else []), bdir, src, *opts])
-    if not (ok and sh(["meson", "compile", "-C", bdir]) and sh(["sudo", "meson", "install", "-C", bdir, "--no-rebuild"])):
+    if not (ok and compile_meson(bdir) and sh(["sudo", "meson", "install", "-C", bdir, "--no-rebuild"])):
         note(f"Umbriel didn't build; output above, sources in {BUILD.replace(HOME, '~')}/umbriel", RED)
         return
     sh(["sudo", "ldconfig"])
@@ -895,7 +921,7 @@ def cargo_build(title, args, deps=()):
     """cargo install into ~/.local (bin/ is on PATH), no sudo"""
     say(f"{title} (cargo)")
     need(["cargo", *deps])
-    if not sh(["cargo", "install", "--locked", "--root", f"{HOME}/.local", *args]):
+    if not sh(["cargo", "install", "--locked", "--jobs", str(build_jobs()), "--root", f"{HOME}/.local", *args]):
         note(f"{title} didn't build; output above", RED)
 
 
@@ -907,7 +933,7 @@ def build_mpvpaper():
         return
     bdir = f"{src}/build"
     if not (sh(["meson", "setup", *(["--reconfigure"] if os.path.isdir(bdir) else []), bdir, src, "--prefix=/usr/local"])
-            and sh(["meson", "compile", "-C", bdir]) and sh(["sudo", "meson", "install", "-C", bdir, "--no-rebuild"])):
+            and compile_meson(bdir) and sh(["sudo", "meson", "install", "-C", bdir, "--no-rebuild"])):
         note("mpvpaper didn't build; animated wallpapers won't play", RED)
 
 
@@ -984,6 +1010,14 @@ def void_setup(app):
 
 PROFILE_LINE = 'export PATH="$HOME/.local/bin:$PATH"  # saltator'
 FISH_PATH = f"{CONF}/fish/conf.d/saltator-path.fish"
+PROFILES = (f"{HOME}/.profile", f"{HOME}/.bash_profile", f"{HOME}/.bash_login", f"{HOME}/.zprofile")
+
+
+def login_shell():
+    try:
+        return os.path.basename(pwd.getpwuid(os.getuid()).pw_shell)
+    except KeyError:
+        return ""
 
 
 def copy_tree(src, dst):
@@ -1153,15 +1187,15 @@ def install_files(app, clean):
     os.makedirs(os.path.dirname(envd), exist_ok=True)
     with open(envd, "w") as f:
         f.write("# saltator: ~/.local/bin on PATH for the compositor and everything it starts\nPATH=$HOME/.local/bin:$PATH\n")
-    if DISTRO == "void":
-        # no systemd to read environment.d: start-umbriel goes through your login shell's profile instead
-        for rc in (f"{HOME}/.profile", f"{HOME}/.bash_profile"):
-            if rc.endswith(".profile") or os.path.exists(rc):
-                add_line_once(rc, PROFILE_LINE)
-        if shutil.which("fish"):
-            os.makedirs(os.path.dirname(FISH_PATH), exist_ok=True)
-            open(FISH_PATH, "w").write("fish_add_path -g ~/.local/bin  # saltator\n")
-        note("~/.local/bin on PATH in ~/.profile" + (" and fish" if shutil.which("fish") else ""))
+    # environment.d isn't enough: start-umbriel and sddm take the PATH from your login shell's profile
+    # (and Void has no systemd to read it). fish doesn't put ~/.local/bin on PATH by itself, Arch's bash neither
+    for rc in PROFILES:
+        if rc.endswith("/.profile") or os.path.exists(rc) or (rc.endswith("/.zprofile") and login_shell() == "zsh"):
+            add_line_once(rc, PROFILE_LINE)
+    if shutil.which("fish"):
+        os.makedirs(os.path.dirname(FISH_PATH), exist_ok=True)
+        open(FISH_PATH, "w").write("fish_add_path -g ~/.local/bin  # saltator\n")
+    note("~/.local/bin on PATH in your login shell's profile")
     # app configs the theme writes into
     os.makedirs(f"{CONF}/foot", exist_ok=True)
     add_line_once(f"{CONF}/foot/foot.ini", FOOT_INC, top=True)
@@ -1531,7 +1565,7 @@ def install_battery_rule():
     if os.path.exists(BATTERY_RULE) and open(BATTERY_RULE).read() == open(src).read():
         return
     say("Battery access")
-    if sh(["sudo", "install", "-m", "644", src, BATTERY_RULE]):
+    if sh(["sudo", "install", "-Dm", "644", src, BATTERY_RULE]):
         sh(["sudo", "udevadm", "control", "--reload"])
         sh(["sudo", "udevadm", "trigger", "--subsystem-match=hidraw", "--action=change"])
         note("wireless mice / headsets / keyboards can report their battery to the bar")
@@ -1686,12 +1720,22 @@ def do_install(app, clean=False):
         sh([f"{BIN}/saltator", "restart"])
         note("restarted the shell: it shows what's new")
     print()
+    lost = [COMP_NAME[c] for c in app.comps() if not shutil.which(COMP_EXE[c])]
+    if lost:
+        # everything else is in place: running the installer again picks up where this stopped
+        say(f"Not finished: {', '.join(lost)} isn't installed", RED)
+        note("the reason is further up. Run the installer again to retry; the rest is in place", RED)
+        return False
     say(f"Done in {time.time() - t0:.0f}s", GREEN)
     comp = " or ".join(COMP_NAME[c] for c in app.comps())
     if DISTRO == "void":
         note("reboot once (services, groups), then pick Umbriel in your login screen or run start-umbriel on a tty")
     elif os.environ.get("WAYLAND_DISPLAY"):
         note("in a running session: `saltator on` switches to it now (or log out and back in)")
+    if DISTRO == "fedora" and run(["systemctl", "get-default"]).stdout.strip() == "multi-user.target":
+        # its text console (kmscon) keeps the graphics card: no compositor starts from there
+        note("no login screen here, and Fedora's text console can't start a compositor. Get one with: "
+             "sudo dnf install sddm && sudo systemctl enable sddm && sudo systemctl set-default graphical.target", B)
     note(f"log in to {comp}: saltator starts with it.  Keys: Super+R launcher, Super+S panel, Super+, settings")
     return True
 
@@ -1772,7 +1816,7 @@ def do_uninstall(app, keep_settings=True):
     remove_fastfetch()
     if os.path.exists(BATTERY_RULE):
         sh(["sudo", "rm", "-f", BATTERY_RULE])
-    for rc in (f"{HOME}/.profile", f"{HOME}/.bash_profile"):
+    for rc in PROFILES:
         remove_line(rc, PROFILE_LINE)
     if os.path.exists(FISH_PATH):
         os.remove(FISH_PATH)
@@ -1867,7 +1911,9 @@ def main():
     if os.geteuid() == 0:
         sys.exit("saltator installer: run it as your user, it asks for sudo when it needs it")
     if "--install" in sys.argv:
-        if do_install(App()) and sys.stdin.isatty():
+        if not do_install(App()):
+            sys.exit(1)
+        if sys.stdin.isatty():
             offer_reboot()
     elif "--uninstall" in sys.argv:
         do_uninstall(App())

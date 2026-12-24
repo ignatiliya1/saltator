@@ -48,7 +48,7 @@ for tier in ("bronze", "gold", "diamond", "locked"):
     name = f"{tier}-{key}.png"
     keep.add(name)
     dest = os.path.join(out, name)
-    if os.path.exists(dest):
+    if os.path.exists(dest) and os.path.getsize(dest):   # empty after a power cut: draw it again
         continue
     src = os.path.join(bar, f"trophy-{tier}.png")
     if not os.path.exists(src):

@@ -105,7 +105,7 @@ You also need:
   Umbriel is the main one: only there can settings rebind keys, and only there do the screen effects (upside down, filters) turn apps too.
   niri has no game mode, since it has no key modes
 - **logind**: lock on suspend, reboot / power off. systemd on Arch and Fedora, elogind on Void (the installer enables it)
-- on Arch, **an AUR helper** (`yay` or `paru`) for Umbriel, which isn't in the official repos
+- on Arch, **an AUR helper** (`yay` or `paru`) for a few extras (animated wallpapers, night light, lyrics)
 
 On Void the installer also does what systemd does on Arch: enables the dbus, elogind, polkit and
 NetworkManager runit services (not NetworkManager if another network service runs: it tells you how
@@ -155,7 +155,7 @@ and the last one, **go**, shows the whole plan before anything runs:
 | terminal | foot + fish + starship configs, optionally fish as your login shell |
 | extras | visualizer, recording, OCR, QR, night light, brightness, lyrics, music player |
 
-AUR packages (Umbriel, a few extras) need `yay` or `paru`. Before it changes anything, the
+AUR packages (a few extras) need `yay` or `paru`. Before it changes anything, the
 installer makes a backup in `~/.local/share/saltator/backups/`. **Uninstall** puts your old
 configs back and keeps what's yours (settings, keybinds, achievements, wallpaper, monitors) in
 `~/.local/share/saltator`, so installing again later picks up where you left off. Without the TUI:

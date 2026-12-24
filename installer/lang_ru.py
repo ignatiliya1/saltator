@@ -126,6 +126,14 @@ EXACT = {
     "your Umbriel config: ~/.config/umbriel/config.pre-saltator.toml": "ваш конфиг Umbriel: ~/.config/umbriel/config.pre-saltator.toml",
     "Umbriel: kept your config.toml; saltator's is config.saltator.toml (autostart `saltator session`)":
         "Umbriel: ваш config.toml оставлен; конфиг saltator — config.saltator.toml (автозапуск `saltator session`)",
+    "no login screen here, and Fedora's text console can't start a compositor. Get one with: "
+    "sudo dnf install sddm && sudo systemctl enable sddm && sudo systemctl set-default graphical.target":
+        "экрана входа нет, а из текстовой консоли Fedora композитор не запускается. Поставить его: "
+        "sudo dnf install sddm && sudo systemctl enable sddm && sudo systemctl set-default graphical.target",
+    "trying again, one file at a time (needs less memory)": "ещё раз, по одному файлу (нужно меньше памяти)",
+    "the reason is further up. Run the installer again to retry; the rest is in place":
+        "причина выше. Запустите установщик ещё раз, остальное уже на месте",
+    "~/.local/bin on PATH in your login shell's profile": "~/.local/bin добавлен в PATH в профиле оболочки входа",
     "your keybind and mouse changes from settings are back": "ваши изменения клавиш и мыши из настроек вернулись",
     "your Hyprland config: ~/.config/hypr.pre-saltator": "ваш конфиг Hyprland: ~/.config/hypr.pre-saltator",
     "Hyprland: kept your config; saltator's is in ~/.config/saltator/hypr-example": "Hyprland: ваш конфиг оставлен; конфиг saltator в ~/.config/saltator/hypr-example",
@@ -214,6 +222,7 @@ PATTERNS = [
     (r"^skipped (.+): license is now (.+)$", r"пропущено \1: лицензия теперь \2"),
     (r"^couldn't get (.+): (.+)$", r"не удалось скачать \1: \2"),
     (r"^sddm isn't your login screen yet: (.+)$", r"sddm пока не ваш экран входа: \1"),
+    (r"^Not finished: (.+) isn't installed$", r"Не закончено: не установлено: \1"),
     (r"^Done in (\d+)s$", r"Готово за \1 с"),
     (r"^log in to (.+): saltator starts with it\.  Keys: Super\+R launcher, Super\+S panel, Super\+, settings$",
      r"войдите в \1: saltator запустится вместе с ним.  Клавиши: Super+R запуск, Super+S панель, Super+, настройки"),
