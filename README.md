@@ -12,7 +12,7 @@ built on [Quickshell](https://quickshell.org), for [Umbriel](https://github.com/
 
 ![saltator recoloring itself from each wallpaper](docs/demo.gif)
 
-![desktop](docs/desk.jpg)
+![windows: terminals and a visualizer in the wallpaper's colors](docs/windows.jpg)
 
 </div>
 
@@ -59,7 +59,7 @@ or round if you prefer, set in [Cozette](https://github.com/the-moonwitch/Cozett
 - **Game mode** (`Super+Shift+G`, or by itself when a game starts): every key goes to the game except media keys.
 - **What's new**: a window after each update (`saltator news` opens it again).
 - **Languages**: English and Russian (Settings → About → Language, or automatically from `$LANG`).
-  The installer speaks both too: `L` switches, or start it with `--ru` / `--en`.
+  The installer speaks both too: pick one on its first page, or start it with `--ru` / `--en`.
 - **Fun** (Settings → Fun): glitching, haunted (the clock runs backwards, volume hits 666) or uwu / l33t /
   backwards bar text, a mood face widget, a daily upside-down half minute (every screen turns over, apps
   too: `saltator flip`), an "Activate Linux" watermark, desktop snow, rain with puddles and lightning (or
@@ -76,13 +76,17 @@ or round if you prefer, set in [Cozette](https://github.com/the-moonwitch/Cozett
   `starship.toml` are kept aside, and your `config.fish` is never touched.
   Your own `config.jsonc` is kept as `config.pre-saltator.jsonc` and comes back on uninstall.
 
-![control panel](docs/panel.jpg)
+## Pictures
 
-![wallpaper picker](docs/picker.jpg)
+| | |
+|---|---|
+| ![control panel](docs/panel.jpg) control panel | ![wallpaper picker](docs/picker.jpg) wallpaper picker |
+| ![settings](docs/settings.jpg) settings | ![launcher](docs/launcher.jpg) launcher |
+| ![overview](docs/overview.jpg) overview | ![login screen](docs/login.jpg) login screen |
+| ![desktop with widgets](docs/desk.jpg) desktop widgets | ![start guide](docs/guide.jpg) the guide that opens after the install |
 
-![login screen](docs/login.jpg)
-
-<sub>Screenshots on the classics pack: <i>The Starry Night</i> (Van Gogh), <i>The Great Wave off Kanagawa</i> (Hokusai), <i>Wanderer above the Sea of Fog</i> (Friedrich). All public domain.</sub>
+<sub>On the [website](https://ignatiliya1.github.io/saltator/) you can click a wallpaper and see the desktop in its colors.
+The paintings are Van Gogh, Hokusai, Friedrich, Aivazovsky, Shishkin and Monet, the space photos NASA. All public domain.</sub>
 
 ## Install
 

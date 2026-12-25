@@ -4,139 +4,113 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>saltator</title>
-<meta name="claude:search" content="Website for saltator, a two-tone Linux desktop shell for the Umbriel, Hyprland, niri and sway Wayland compositors. Visitors copy the install command, click palette chips that recolor the whole page and its screenshots like the shell recolors itself from a wallpaper, and browse features, supported systems and screenshots. Pixel font, square bordered cards and a status bar across the top, like a tiling desktop rice.">
+<meta name="claude:search" content="Website for saltator, a two-tone Linux desktop shell for the Umbriel, Hyprland, niri and sway Wayland compositors. Visitors copy the install command, click a wallpaper to recolor the whole page with the colors saltator makes from it, and look through screenshots, features, window managers, supported systems and keys. Looks like saltator's own start guide: pixel font, titles that type themselves, a progress strip on top and pixels drifting up.">
 <meta name="description" content="saltator: a two-tone desktop for Umbriel, Hyprland, niri and sway that recolors itself from your wallpaper.">
+<meta property="og:title" content="saltator">
+<meta property="og:description" content="a two-tone desktop for Linux that recolors itself from your wallpaper">
+<meta property="og:image" content="https://ignatiliya1.github.io/saltator/desk.jpg">
 <link rel="icon" href="logo.png">
 <link rel="stylesheet" href="site.css">
+<script>document.documentElement.classList.add("js")</script>
 </head>
 <body>
 
-<!-- the page's own duotone: screenshots go gray, then dark -> mid -> light of the palette (site.js sets the tables) -->
-<svg width="0" height="0" aria-hidden="true" style="position:absolute">
-  <filter id="duo" color-interpolation-filters="sRGB">
-    <feColorMatrix type="matrix" values=".2126 .7152 .0722 0 0  .2126 .7152 .0722 0 0  .2126 .7152 .0722 0 0  0 0 0 1 0"/>
-    <feComponentTransfer>
-      <feFuncR id="fr" type="table" tableValues="0 .5 1"/>
-      <feFuncG id="fg" type="table" tableValues="0 .5 1"/>
-      <feFuncB id="fb" type="table" tableValues="0 .5 1"/>
-    </feComponentTransfer>
-  </filter>
-</svg>
+<!-- behind everything, like in the start guide: the wallpaper, columns when the colors change, drifting pixels -->
+<div class="behind" aria-hidden="true"><div id="cols"></div><i class="photo"></i><i class="photo"></i><canvas id="dust"></canvas></div>
 
-<header class="bar">
-  <a class="brand" href="#top">saltator</a>
-  <nav>
-    <a href="#look"><b>1</b> <span data-t>look</span></a>
-    <a href="#runs"><b>2</b> <span data-t>runs on</span></a>
-    <a href="#inside"><b>3</b> <span data-t>inside</span></a>
-    <a href="#install"><b>4</b> <span data-t>install</span></a>
-  </nav>
-  <div class="right">
-    <span class="pal-name" id="palName">wine</span>
-    <span class="clock" id="clock">--:--</span>
-    <button class="blk" id="lang" type="button">RU</button>
-    <a class="blk" href="https://github.com/ignatiliya1/saltator">GITHUB</a>
+<header>
+  <a class="home" href="#hello"><img src="logo.png" alt="saltator" width="32" height="32"></a>
+  <nav id="strip" aria-label="pages"></nav>
+  <div class="side">
+    <button class="btn small" id="lang" type="button">RU</button>
+    <a class="btn small" href="https://github.com/ignatiliya1/saltator">github</a>
   </div>
 </header>
 
-<main id="top">
+<main>
 
-  <section class="hero">
-    <img class="bird" src="logo.png" alt="the saltator bird, pixel art" width="128" height="128">
-    <h1>saltator</h1>
-    <p class="tag" data-t>a two-tone desktop that recolors itself from your wallpaper</p>
-    <div class="card cmd">
+  <section id="hello">
+    <h1 id="name" aria-label="saltator">saltator</h1>
+    <p class="rise" data-t>a two-tone desktop for Linux that recolors itself from your wallpaper.</p>
+    <div class="cmd rise">
       <code id="cmd">curl -fsSL https://raw.githubusercontent.com/ignatiliya1/saltator/main/install.sh | bash</code>
-      <button class="blk on" id="copy" type="button" data-t>copy</button>
+      <button class="btn on" id="copy" type="button" data-t>copy</button>
     </div>
-    <div class="row">
-      <a class="blk on big" href="#install" data-t>get started</a>
-      <a class="blk big" href="https://github.com/ignatiliya1/saltator" data-t>source on github</a>
-    </div>
-    <p class="help"><span data-t>stuck or have a question?</span> <a href="https://github.com/ignatiliya1/saltator/issues" data-t>open an issue</a></p>
+    <p class="dim rise" data-t>for Umbriel, Hyprland, niri and sway, on Arch, Fedora and Void.</p>
   </section>
 
-  <section id="look" class="band">
-    <div class="card shot">
-      <h2 data-t>THE DESKTOP</h2>
-      <img class="duo" src="desk.jpg" alt="saltator desktop: bar at the bottom, clock, calendar, system and lyrics cards over a two-tone painting" width="1920" height="1080">
+  <section id="wall">
+    <h2 data-t>Pick a wallpaper</h2>
+    <p class="rise" data-t>the colors of everything come from it. here too: click one.</p>
+    <div class="pick">
+    <figure class="rise"><img class="pic" id="desk" src="wall/starry.webp" alt="the saltator desktop: clock, calendar, system, weather and visualizer cards over a two-tone painting, the bar below" width="1600" height="900"></figure>
+    <div class="walls rise" id="walls"></div>
     </div>
-    <div class="chips">
-      <div class="chiprow" id="chips"></div>
-      <div class="chiprow">
-        <button class="blk" id="dark" type="button" data-t>dark</button>
-        <button class="blk" id="light" type="button" data-t>light</button>
+    <div class="row rise">
+      <button class="btn" id="dark" type="button" data-t>dark</button>
+      <button class="btn" id="light" type="button" data-t>light</button>
+    </div>
+  </section>
+
+  <section id="look">
+    <h2 data-t>Look around</h2>
+    <div class="row rise" id="tabs" role="tablist"></div>
+    <figure class="rise fit">
+      <a id="shotLink" href="panel.jpg"><img class="pic" id="shot" src="panel.jpg" alt="" width="1920" height="1080" loading="lazy"></a>
+      <figcaption id="cap"></figcaption>
+    </figure>
+  </section>
+
+  <section id="inside">
+    <h2 data-t>What's inside</h2>
+    <dl id="features"></dl>
+  </section>
+
+  <section id="wm">
+    <h2 data-t>Window manager</h2>
+    <div class="split">
+      <div class="screen rise" id="screen" aria-hidden="true"><div class="win"></div><div class="win"></div><div class="win"></div><b></b></div>
+      <div>
+        <h3 class="rise" data-t>Which one</h3>
+        <div class="row rise" id="comps"></div>
+        <p class="dim rise" id="compSays"></p>
+        <h3 class="rise" data-t>Which system</h3>
+        <dl class="rise os" id="distros"></dl>
       </div>
     </div>
-    <p class="note" data-t>pick a palette: this page recolors itself the way saltator does, from the duotone picture to every border and letter. these are saltator's real colors for its presets.</p>
   </section>
 
-  <section id="runs" class="band">
-    <h2 data-t>RUNS ON</h2>
-    <div class="grid five" id="distros"></div>
-    <h2 class="sub" data-t>COMPOSITORS</h2>
-    <div class="grid two" id="comps"></div>
+  <section id="keys">
+    <h2 data-t>Keys to know</h2>
+    <p class="rise" data-t>Super is the key with the Windows logo. every key can be changed in the settings.</p>
+    <ul id="keyList"></ul>
   </section>
 
-  <section id="inside" class="band">
-    <h2 data-t>WHAT'S INSIDE</h2>
-    <div class="grid three" id="features"></div>
-    <h2 class="sub" data-t>SCREENS</h2>
-    <div class="gallery">
-      <div class="track" id="track"></div>
-      <div class="row">
-        <button class="blk" id="prev" type="button">&lt;</button>
-        <span class="count" id="count">1 / 4</span>
-        <button class="blk" id="next" type="button">&gt;</button>
-      </div>
-    </div>
-  </section>
-
-  <section id="install" class="band">
-    <h2 data-t>INSTALL</h2>
-    <div class="grid two">
-      <div class="card">
-        <h3 data-t>one line</h3>
-        <pre><code>curl -fsSL https://raw.githubusercontent.com/ignatiliya1/saltator/main/install.sh | bash</code></pre>
-        <h3 data-t>or from a clone</h3>
-        <pre><code>git clone https://github.com/ignatiliya1/saltator
+  <section id="install">
+    <h2 data-t>Install</h2>
+    <div class="split">
+      <div>
+        <h3 class="rise" data-t>one line</h3>
+        <pre class="rise"><code>curl -fsSL https://raw.githubusercontent.com/ignatiliya1/saltator/main/install.sh | bash</code></pre>
+        <h3 class="rise" data-t>or from a clone</h3>
+        <pre class="rise"><code>git clone https://github.com/ignatiliya1/saltator
 cd saltator
 ./install.sh</code></pre>
-        <p data-t>The installer backs up your configs first. Uninstall puts them back.</p>
+        <p class="rise" data-t>it asks a few questions, and nothing changes until you press install. your old configs are saved first and come back when you uninstall.</p>
+        <div class="row rise">
+          <a class="btn on" href="https://github.com/ignatiliya1/saltator#install" data-t>read more</a>
+          <a class="btn" href="https://github.com/ignatiliya1/saltator/issues" data-t>ask or report a problem</a>
+        </div>
       </div>
-      <div class="card">
-        <h3 data-t>a few questions, then install</h3>
-        <ol class="steps" id="steps"></ol>
-      </div>
+      <figure class="rise"><img class="pic pixel" src="installer.png" alt="the saltator installer: picking a window manager, with a small moving picture of how it places windows" width="1344" height="988" loading="lazy"></figure>
     </div>
-    <img class="duo tui" src="installer.png" alt="the saltator installer: picking a window manager, with a small moving picture of how it places windows" width="1344" height="988">
   </section>
 
 </main>
 
-<footer class="band foot">
-  <div class="grid three">
-    <div>
-      <h3 data-t>docs</h3>
-      <a href="https://github.com/ignatiliya1/saltator#install" data-t>install</a>
-      <a href="https://github.com/ignatiliya1/saltator#commands" data-t>commands</a>
-      <a href="https://github.com/ignatiliya1/saltator#files" data-t>files</a>
-    </div>
-    <div>
-      <h3 data-t>project</h3>
-      <a href="https://github.com/ignatiliya1/saltator">github</a>
-      <a href="https://github.com/ignatiliya1/saltator/issues" data-t>issues</a>
-      <a href="https://github.com/ignatiliya1/saltator/blob/main/LICENSE" data-t>MIT license</a>
-    </div>
-    <div>
-      <h3 data-t>made with</h3>
-      <a href="https://quickshell.org">quickshell</a>
-      <a href="https://github.com/noctalia-dev/umbriel">umbriel</a>
-      <a href="https://github.com/the-moonwitch/Cozette">cozette</a>
-      <a href="https://github.com/InioX/matugen">matugen</a>
-    </div>
-  </div>
-  <p class="end"><img src="logo.png" alt="" width="32" height="32"> saltator · 2026 · <span data-t>a desktop that jumps to your colors</span></p>
+<footer>
+  <p><span data-t>MIT license</span> · <span data-t>made with</span> <a href="https://quickshell.org">Quickshell</a>, <a href="https://github.com/the-moonwitch/Cozette">Cozette</a>, <a href="https://github.com/InioX/matugen">matugen</a></p>
+  <p data-t>the pictures: Van Gogh, Hokusai, Friedrich, Aivazovsky, Shishkin, Monet, NASA. all public domain.</p>
 </footer>
 
 <script src="site.js"></script>
