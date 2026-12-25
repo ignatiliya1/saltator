@@ -4,6 +4,10 @@
   saltator-wm workspaces   one JSON line per change:
                            {"data": [{"output", "index", "id", "active", "focused", "occupied"}]}
   saltator-wm submap       {"data": "<mode>"} on every change ("" = default; sway modes, niri has none)
+  saltator-wm windows      sway, for the overview: {"data": [{"id" (for grim -T), "ref", "app_id", "title",
+                           "workspace", "output", "x", "y", "w", "h", "floating", "fullscreen", "active"}]}
+                           (active: the one its workspace focuses)
+  saltator-wm focus|close <ref>, send <ref> <index> <output>, space <index> <output>      (sway)
 
 niri: workspaces are per monitor already, "index" is niri's idx on that monitor.
 sway: workspace numbers are global (Mod+1 is workspace 1 wherever it lives); "index" is that number.
@@ -92,11 +96,62 @@ def sway_snapshot():
     return {"data": out}
 
 
-def sway_workspaces():
-    last = sway_snapshot()
+def sway_windows():
+    out = []
+
+    def head(n):
+        """the window a workspace gives the focus to (nothing is "focused" while the overview has the keyboard)"""
+        while n.get("focus"):
+            n = next((c for c in n.get("nodes", []) + n.get("floating_nodes", []) if c["id"] == n["focus"][0]), {})
+        return n.get("id")
+
+    def walk(n, ws=None, output="", floating=False, first=None):
+        kind = n.get("type")
+        if kind == "output":
+            output = n["name"]
+        elif kind == "workspace":
+            ws, first = n["id"], head(n)
+        floating = floating or kind == "floating_con"
+        if n.get("pid") and n.get("foreign_toplevel_identifier") and output != "__i3":
+            r, inner = n["rect"], n.get("window_rect") or {}
+            has = inner.get("width", 0) > 0      # without the border
+            out.append({
+                "id": n["foreign_toplevel_identifier"], "ref": str(n["id"]),
+                "app_id": n.get("app_id") or (n.get("window_properties") or {}).get("class") or "", "title": n.get("name") or "",
+                "workspace": ws, "output": output,
+                "x": r["x"] + (inner["x"] if has else 0), "y": r["y"] + (inner["y"] if has else 0),
+                "w": inner["width"] if has else r["width"], "h": inner["height"] if has else r["height"],
+                "floating": floating, "fullscreen": n.get("fullscreen_mode", 0) > 0, "active": n["id"] == first,
+            })
+        for c in n.get("nodes", []) + n.get("floating_nodes", []):
+            walk(c, ws, output, floating, first)
+    walk(sway("get_tree") or {})
+    return {"data": out}
+
+
+def sway_act(what, *a):
+    """what a click in the overview does"""
+    if what in ("focus", "close", "send"):
+        win = f"[con_id={int(a[0])}]"
+    cmd = {
+        "focus": lambda: f"{win} focus",
+        "close": lambda: f"{win} kill",
+        "send": lambda: f"{win} move container to workspace number {int(a[1])}",
+        # a workspace that doesn't exist yet opens on the focused monitor
+        "space": lambda: f"focus output {json.dumps(a[1])}; workspace number {int(a[0])}",
+    }[what]()
+    here = next((w["name"] for w in sway("get_workspaces") or [] if w["focused"]), None)
+    subprocess.run(["swaymsg", "-q", cmd])
+    # sway follows the window it had in focus: stay where we were
+    if what == "send" and here and not any(w["focused"] and w["name"] == here for w in sway("get_workspaces") or []):
+        subprocess.run(["swaymsg", "-q", "workspace --no-auto-back-and-forth " + json.dumps(here)])
+
+
+def sway_stream(ask):
+    last = ask()
     emit(last)
     for _ in lines(["swaymsg", "-r", "-m", "-t", "subscribe", '["workspace","window","output"]']):
-        snap = sway_snapshot()
+        snap = ask()
         if snap != last:
             emit(snap)
             last = snap
@@ -123,7 +178,11 @@ def main():
             sys.exit(__doc__)
     elif os.environ.get("SWAYSOCK"):
         if kind == "workspaces":
-            sway_workspaces()
+            sway_stream(sway_snapshot)
+        elif kind == "windows":
+            sway_stream(sway_windows)
+        elif kind in ("focus", "close", "send", "space") and len(sys.argv) > 2:
+            sway_act(*sys.argv[1:])
         elif kind == "submap":
             sway_submap()
         else:

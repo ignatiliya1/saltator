@@ -1,2 +1,2 @@
 mainMod = "SUPER"
-terminal = "foot"
+terminal = "saltator term"

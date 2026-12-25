@@ -130,7 +130,7 @@ FloatingWindow {
         dirty = true;
     }
 
-    // ---- keybinds + mouse / keyboard: ~/.config/saltator/binds.py edits Umbriel's config (it reloads live)
+    // ---- keybinds + mouse / keyboard: ~/.config/saltator/binds.py edits the compositor's config (it reloads live)
     readonly property string bindsPy: Theme.home + "/.config/saltator/binds.py"
     property var kb: null           // binds.py list: { compositor, binds: [...], touchpad, input: {mouse, touchpad, keyboard} }
     property var capture: null      // waiting for keys: { orig, action } (a bind) or { add: true, cmd } (new shortcut)
@@ -138,6 +138,7 @@ FloatingWindow {
     property var conflict: null     // { args, msg }: the new keys are taken; replace or cancel
     property var kbQueue: []
     property var kbLast: []
+    property string kbErr: ""
     property var inpLocal: ({})     // input values set here, shown before binds.py has re-read them
     readonly property var kbGroups: {
         const out = [];
@@ -162,6 +163,7 @@ FloatingWindow {
                 try {
                     const r = JSON.parse(text);
                     if (r.error && /is already/.test(r.error)) app.conflict = { args: app.kbLast, msg: r.error };
+                    else app.kbErr = r.error ?? "";
                 } catch (e) {}
                 kbList.running = true;
                 app.kbNext();
@@ -243,7 +245,6 @@ FloatingWindow {
         sysRun.command = ["python3", "-I", sysPy].concat(sysNow);
         sysRun.running = true;
     }
-    readonly property bool sysUmb: !sys || sys.compositor === "umbriel"
     readonly property var look: sys?.look ?? ({ fonts: [], app: ["", 11], mono: ["", 11], textscale: 1, icons: [], icon: "", cursors: [], cursor: "", canFollow: false, cursorSize: 24 })
     readonly property var allFonts: look.fonts.map(f => ({ v: f.name, n: f.name, font: f.name }))
     readonly property var monoFonts: look.fonts.filter(f => f.mono).map(f => ({ v: f.name, n: f.name, font: f.name }))
@@ -660,7 +661,7 @@ FloatingWindow {
         value: Theme.settings[key] ?? fallback
         onChosen: v => Theme.set(key, v)
     }
-    // a choice / switch bound to an Umbriel input setting (binds.py), e.g. path "mouse.accel_profile"
+    // a choice / switch bound to an input setting (binds.py), e.g. path "mouse.accel_profile"
     component InChoice: Seg {
         property string path
         property var fallback: options[0]
@@ -1641,18 +1642,15 @@ FloatingWindow {
                         pid: "keys"
 
                         Hint {
-                            visible: !app.query && !!app.kb && app.kb.compositor !== "umbriel"
-                            raw: ({
-                                hyprland: "on Hyprland the keys live in ~/.config/hypr/config/keybinds.lua; this page edits Umbriel's config.",
-                                niri: "on niri the keys live in ~/.config/niri/config.kdl (binds); this page edits Umbriel's config.",
-                                sway: "on sway the keys live in ~/.config/sway/config (bindsym); this page edits Umbriel's config.",
-                            })[app.kb?.compositor] ?? "no Umbriel config (~/.config/umbriel/config.toml) to edit."
+                            visible: !app.query && !!app.kb && !app.kb.binds?.length
+                            raw: "no shortcuts of saltator's in this compositor's config: it's your own, change the keys there."
                             color: Theme.c.bright
                         }
                         Hint {
-                            raw: "click a shortcut, then press the new keys. Esc cancels, Backspace removes it. Umbriel picks the change up at once, and saltator updates keep it."
+                            raw: "click a shortcut, then press the new keys. Esc cancels, Backspace removes it. it works at once, and saltator updates keep it."
                         }
                         Hint { visible: !app.query && !app.kb; raw: "reading the keybinds..." }
+                        Hint { visible: !app.query && !!app.kbErr; raw: app.kbErr; color: Theme.c.bright }
 
                         // the new keys are taken
                         Rectangle {
@@ -1697,9 +1695,9 @@ FloatingWindow {
                         }
 
                         Sect {
-                            host: app; title: "add your own"; last: true; off: app.kb?.compositor !== "umbriel"
+                            host: app; title: "add your own"; last: true; off: !app.kb?.binds?.length
                             SettingRow {
-                                visible: matched && app.kb?.compositor === "umbriel"
+                                visible: matched && !!app.kb?.binds?.length
                                 title: "Run a command"; keep: true
                                 desc: "e.g. firefox, foot -e htop, saltator shot full"
                                 tags: "new custom add shortcut command app"
@@ -1732,14 +1730,7 @@ FloatingWindow {
                     Page {
                         id: pInput
                         pid: "input"
-                        Hint {
-                            visible: !app.query && !!app.kb && app.kb.compositor !== "umbriel"
-                            raw: ({
-                                niri: "these edit Umbriel's config; on niri set them in ~/.config/niri/saltator-local.kdl (input).",
-                                sway: "these edit Umbriel's config; on sway set them in ~/.config/sway/saltator-local (input).",
-                            })[app.kb?.compositor] ?? "these edit Umbriel's config; on Hyprland set them in ~/.config/hypr/config/settings.lua (input)."
-                            color: Theme.c.bright
-                        }
+                        Hint { visible: !app.query && !!app.kbErr; raw: app.kbErr; color: Theme.c.bright }
                         Sect {
                             host: app; title: "Mouse"
                             SettingRow {
@@ -1840,10 +1831,9 @@ FloatingWindow {
                         id: pMon
                         pid: "monitors"
 
-                        Hint { visible: !app.query && !app.sysUmb; raw: "this page works on Umbriel; on other compositors set the monitors in their own config."; color: Theme.c.bright }
-                        Hint { visible: !app.query && app.sysUmb; raw: app.mons.length > 1 ? "drag the monitors to where they stand on your desk. nothing changes until you try it." : "nothing changes until you try it." }
+                        Hint { visible: !app.query; raw: app.mons.length > 1 ? "drag the monitors to where they stand on your desk. nothing changes until you try it." : "nothing changes until you try it." }
                         MonitorMap {
-                            visible: !app.query && app.sysUmb
+                            visible: !app.query
                             width: parent.width
                             mons: app.mons
                             selected: app.monSel
@@ -1864,7 +1854,7 @@ FloatingWindow {
                             }
                         }
                         Rectangle {
-                            visible: !app.query && app.sysUmb && app.monDirty
+                            visible: !app.query && app.monDirty
                             width: parent.width
                             height: 46
                             color: Theme.c.bg_alt
@@ -1947,7 +1937,9 @@ FloatingWindow {
                             title: "Variable refresh"; desc: "the monitor waits for each frame (FreeSync / G-Sync), if it can"
                             tags: "monitor screen display vrr freesync gsync adaptive sync"
                             Pick {
-                                options: ["disabled", "fullscreen", "always"]; labels: ["off", "fullscreen", "always"]
+                                // niri and sway know no "only fullscreen"
+                                options: app.mon?.vrrs ?? ["disabled", "fullscreen", "always"]
+                                labels: options.map(o => o === "disabled" ? "off" : o)
                                 value: app.mon?.vrr
                                 onChosen: v => app.monEdit(app.monSel, { vrr: v })
                             }

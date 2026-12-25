@@ -3,6 +3,11 @@
 
   saltator-hypr workspaces   stream umbriel-style workspace snapshots, one JSON line per change:
                         {"data": [{"output", "index", "id", "active", "focused", "occupied"}]}
+  saltator-hypr windows      same for the windows, for the overview:
+                        {"data": [{"id" (for grim -T), "ref", "app_id", "title", "workspace", "output",
+                                   "x", "y", "w", "h", "floating", "fullscreen", "active"}]}
+                        (active: the one its workspace focused last)
+  saltator-hypr focus|close <ref>, send <ref> <index> <output>, space <index> <output>
   saltator-hypr submap       stream {"data": "<submap>"} ("" = default) on every submap change
 
 Workspaces are per monitor, like Umbriel: monitor 0 owns ids 1..10, monitor 1 owns 11..20, ...
@@ -11,6 +16,7 @@ and "index" is 1..10 on that monitor (see ~/.config/hypr/config/keybinds.lua).
 import json
 import os
 import socket
+import subprocess
 import sys
 
 
@@ -54,6 +60,45 @@ def snapshot():
     return {"data": out}
 
 
+def windows():
+    names = {m["id"]: m["name"] for m in query("monitors")}
+    last = {w["lastwindow"] for w in query("workspaces")}
+    out = []
+    for c in query("clients"):
+        if not c["mapped"] or c.get("hidden") or c["workspace"]["id"] <= 0:
+            continue
+        out.append({
+            "id": c.get("stableId", ""), "ref": c["address"], "app_id": c["class"], "title": c["title"],
+            "workspace": c["workspace"]["id"], "output": names.get(c["monitor"], ""),
+            "x": c["at"][0], "y": c["at"][1], "w": c["size"][0], "h": c["size"][1],
+            "floating": c["floating"], "fullscreen": c["fullscreen"] > 0, "active": c["address"] in last,
+        })
+    return {"data": out}
+
+
+def act(what, *a):
+    """what a click in the overview does"""
+    if what in ("focus", "close", "send") and not a[0].startswith("0x"):
+        sys.exit("saltator-hypr: not a window: " + a[0])
+    win = f'window = "address:{a[0]}"'
+    if what in ("space", "send"):
+        index, output = a[-2:]
+        # the one the overview showed (Hyprland itself numbers a monitor's first workspace), or a new one
+        ws = next((w["id"] for w in snapshot()["data"] if w["output"] == output and w["index"] == int(index)), None)
+        if ws is None:
+            ws = next(m["id"] for m in query("monitors") if m["name"] == output) * 10 + int(index)
+    cmd = {
+        "focus": lambda: f"hl.dsp.focus({{ {win} }})",
+        "close": lambda: f"hl.dsp.window.close({{ {win} }})",
+        "send": lambda: f'hl.dsp.window.move({{ workspace = "{ws}", {win}, follow = false }})',
+        "space": lambda: f'hl.dsp.focus({{ workspace = "{ws}" }})',
+    }[what]()
+    if what == "space":
+        # a workspace that doesn't exist yet opens on the focused monitor
+        subprocess.run(["hyprctl", "dispatch", f"hl.dsp.focus({{ monitor = {json.dumps(output)} }})"], stdout=subprocess.DEVNULL)
+    subprocess.run(["hyprctl", "dispatch", cmd], stdout=subprocess.DEVNULL)
+
+
 def emit(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
@@ -63,21 +108,21 @@ WS_EVENTS = {"workspace", "workspacev2", "focusedmon", "focusedmonv2", "createwo
              "createworkspacev2", "destroyworkspace", "destroyworkspacev2", "moveworkspace",
              "moveworkspacev2", "openwindow", "closewindow", "movewindow", "movewindowv2",
              "monitoradded", "monitoraddedv2", "monitorremoved", "monitorremovedv2"}
+WIN_EVENTS = WS_EVENTS | {"activewindowv2", "windowtitlev2", "changefloatingmode", "fullscreen", "togglegroup"}
 
 
 def stream(kind):
-    if kind == "workspaces":
-        emit(snapshot())
-    else:
-        emit({"data": ""})
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.connect(os.path.join(sock_dir(), ".socket2.sock"))
     f = s.makefile("r", encoding="utf-8", errors="replace")
-    last = None
+    # subscribed first, asked second: nothing gets lost in between
+    ask = {"workspaces": snapshot, "windows": windows}.get(kind)
+    last = ask() if ask else {"data": ""}
+    emit(last)
     for line in f:
         ev, _, arg = line.rstrip("\n").partition(">>")
-        if kind == "workspaces" and ev in WS_EVENTS:
-            snap = snapshot()
+        if ask and ev in (WS_EVENTS if kind == "workspaces" else WIN_EVENTS):
+            snap = ask()
             if snap != last:
                 emit(snap)
                 last = snap
@@ -86,7 +131,10 @@ def stream(kind):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2 or sys.argv[1] not in ("workspaces", "submap", "snapshot"):
+    if len(sys.argv) > 2 and sys.argv[1] in ("focus", "close", "send", "space"):
+        act(*sys.argv[1:])
+        sys.exit()
+    if len(sys.argv) < 2 or sys.argv[1] not in ("workspaces", "windows", "submap", "snapshot"):
         print(__doc__)
         sys.exit(1)
     if sys.argv[1] == "snapshot":

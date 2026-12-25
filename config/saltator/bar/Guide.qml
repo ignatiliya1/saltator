@@ -119,7 +119,7 @@ PanelWindow {
     }
     readonly property var keys: [
         ["spawn saltator launcher", "open apps, search, calculate"], ["spawn saltator term|spawn foot", "terminal"],
-        ["spawn saltator overview|overview-toggle", "see every workspace and window"], ["window-close", "close the window"],
+        ["overview-toggle|spawn saltator overview", "see every workspace and window"], ["window-close", "close the window"],
         ["window-toggle-floating", "float a window, or tile it again"], ["spawn saltator panel", "sound, wifi, bluetooth, power"],
         ["spawn saltator settings", "settings"], ["spawn saltator wall", "change the wallpaper"], ["spawn saltator capture", "screenshot or record"],
         ["cheatsheet-toggle", "every other key"],
@@ -593,7 +593,7 @@ PanelWindow {
                             }
                         }
                         Rise {
-                            visible: Quickshell.screens.length > 1 && Theme.compositor === "umbriel"
+                            visible: Quickshell.screens.length > 1
                             order: 11; shown: s2.shown
                             Btn { text: "arrange the monitors..."; dimmed: true; onClicked: { Theme.settingsPage = "monitors"; Theme.settingsOpen = true; } }
                         }

@@ -143,12 +143,8 @@ ShellRoot {
         }
         function remind(when: string, text: string): string { return Agenda.addReminder(text, when) ? "ok" : "can't read: " + when; }
         function panelTab(tab: string): void { Theme.panelTab = tab; Theme.output = root.focusedOutput; Theme.open = "panel"; }
-        // every workspace with its windows; again while it's open: next window
-        function overview(): void {
-            if (Theme.open === "overview") { Theme.overviewStep++; return; }
-            Theme.output = root.focusedOutput || Quickshell.screens[0]?.name || "";
-            Theme.open = "overview";
-        }
+        // Hyprland / sway: every workspace with its windows, on every monitor (Umbriel and niri have their own)
+        function overview(): void { if (root.ownOverview) Theme.toggle("overview", root.focusedOutput || Quickshell.screens[0]?.name || ""); }
         function welcome(): void { Theme.welcomeOutput = root.focusedOutput; Theme.welcomeOpen = true; }
         function news(): void { Theme.newsOutput = root.focusedOutput; Theme.newsOpen = true; }
         function nextOutput(): void { root.nextOutput(); }
@@ -221,7 +217,7 @@ ShellRoot {
     }
     Timer { id: wsRestart; interval: 2000; onTriggered: wsProc.running = true }
 
-    // windows for the dock, the overview and game mode: Umbriel streams them; niri / sway / Hyprland give the dock their foreign-toplevel list
+    // windows for the dock and game mode: Umbriel streams them; niri / sway / Hyprland give the dock their foreign-toplevel list
     property var windows: []
     Process {
         id: winProc
@@ -235,6 +231,16 @@ ShellRoot {
         onExited: if (running === false && Theme.compositor === "umbriel") winRestart.start()
     }
     Timer { id: winRestart; interval: 2000; onTriggered: winProc.running = Theme.compositor === "umbriel" }
+
+    // the same for the overview on Hyprland / sway, only while it's open
+    readonly property bool ownOverview: ["hyprland", "sway"].includes(Theme.compositor)
+    property var ovWins: null
+    Process {
+        running: root.ownOverview && Theme.open === "overview"
+        command: root.feed("windows")
+        stdout: SplitParser { onRead: line => { try { root.ovWins = JSON.parse(line).data; } catch (e) {} } }
+        onRunningChanged: if (!running) root.ovWins = null
+    }
 
     // gaming mode = umbriel "game" submap (Mod+Shift+G / `saltator game`)
     Process {
@@ -329,8 +335,8 @@ ShellRoot {
                 CaptureBar { modelData: scope.modelData }
             }
             LazyLoader {
-                active: Theme.open === "overview" && Theme.output === scope.modelData.name
-                Overview { modelData: scope.modelData; spaces: root.workspaces; wins: root.windows }
+                active: root.ownOverview && Theme.open === "overview"
+                Overview { modelData: scope.modelData; spaces: root.workspaces; wins: root.ovWins; helper: root.feed("windows")[0] }
             }
             LazyLoader {
                 active: Theme.open === "launcher" && Theme.output === scope.modelData.name

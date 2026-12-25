@@ -15,7 +15,7 @@
 #   saltator battery-access             let it read MCHOSE / 2.4G-dongle batteries (sudo, once)
 #   saltator remind <when> [text]       e.g. `saltator remind 25m tea`, `saltator remind 18:30 call mom`, `saltator remind "tmr 9" gym`
 #   saltator clip                       clipboard history picker
-#   saltator overview                   every workspace with pictures of its windows (Mod+Tab)
+#   saltator overview                   every workspace with its windows (Mod+Tab); Umbriel and niri have their own
 #   saltator audio next                 switch to the next sound output
 #   saltator news                       what changed in this version
 #   saltator welcome                    start guide: language, wallpaper, bar, apps, keys
@@ -465,10 +465,10 @@ print(",".join(a["id"] for a in d.get("apps", d) if on and a.get("installed") an
     panel) if [[ -n ${2:-} ]]; then quickshell ipc -p "$BARQML" call saltator panelTab "$2"; else quickshell ipc -p "$BARQML" call saltator panel; fi ;;
     settings) quickshell ipc -p "$BARQML" call saltator settings ;;
     overview)
-        # every workspace with its windows (Mod+Tab); niri has its own
+        # the compositor's own; saltator's (bar/Overview.qml) where there is none
         if is_niri; then niri msg action toggle-overview
-        elif is_umbriel; then quickshell ipc -p "$BARQML" call saltator overview
-        else note "overview" "works on Umbriel and niri"; exit 1; fi ;;
+        elif is_umbriel; then umbriel msg overview-toggle
+        else quickshell ipc -p "$BARQML" call saltator overview; fi ;;
     news) quickshell ipc -p "$BARQML" call saltator news ;;
     welcome) quickshell ipc -p "$BARQML" call saltator welcome ;;
     audio) [[ ${2:-} == next ]] || { echo "saltator audio next"; exit 1; }; quickshell ipc -p "$BARQML" call saltator nextOutput ;;

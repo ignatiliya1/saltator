@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Keybinds and mouse / keyboard settings for the settings app (Umbriel).
+"""Keybinds and mouse / keyboard settings for the settings app.
+
+On Umbriel; Hyprland, niri and sway do the same through wmconf.py, with their changes under "wm" in keys.json.
 
 Every change is written to ~/.config/umbriel/config.toml (Umbriel reloads it live) and to
 config.saltator.toml (`saltator on` copies that one over config.toml), and also recorded in
@@ -11,7 +13,7 @@ config.saltator.toml (`saltator on` copies that one over config.toml), and also 
   binds.py add KEY COMMAND [--force]     a new shortcut that runs COMMAND
   binds.py delete KEY                    remove a shortcut made with `add`
   binds.py input SECTION.KEY VALUE       e.g. mouse.sensitivity 0.3 (VALUE is JSON: 0.3, true, "flat")
-  binds.py apply                         re-apply keys.json to the Umbriel configs
+  binds.py apply                         re-apply keys.json to the configs
   binds.py adopt OLDCONFIG               record what an old config did differently (hand edits too) in
                                          keys.json, before an update replaces it; `apply` puts it back
 """
@@ -22,10 +24,15 @@ import subprocess
 import sys
 import tomllib
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.dont_write_bytecode = True
+import wmconf
+
 HOME = os.path.expanduser("~")
 UMB = f"{HOME}/.config/umbriel"
 FILES = [f"{UMB}/config.toml", f"{UMB}/config.saltator.toml"]
 JOURNAL = f"{HOME}/.config/saltator/keys.json"
+WM = None      # hyprland | niri | sway; None = Umbriel
 KEYLINE = re.compile(r'^(\s*)(#\s*)?"([^"]+)"(\s*=\s*)(.+)$')
 
 # what a bind does, in words (the rest are worded from the action itself)
@@ -48,7 +55,7 @@ LABELS = {
     "spawn playerctl play-pause": "play / pause", "spawn playerctl next": "next track",
     "spawn playerctl previous": "previous track", "spawn foot": "terminal", "spawn saltator term": "terminal",
     "spawn xdg-open https://": "browser", "window-close": "close window",
-    "overview-toggle": "overview", "spawn saltator overview": "overview with window pictures",
+    "overview-toggle": "overview", "spawn saltator overview": "overview",
     "spawn saltator audio next": "next sound output", "spawn saltator welcome": "start guide", "session-quit": "log out",
     "shortcuts-inhibit-toggle": "pass all keys to the app",
     "window-toggle-floating": "float / tile window", "window-toggle-maximize-to-edges": "maximize window",
@@ -119,8 +126,14 @@ def section(lines, name):
     return None
 
 
+def group_of(action):
+    return group(action) if action.startswith("spawn ") else wmconf.say(action)[0]
+
+
 def binds(lines):
     """[(index, key, action, off, group)] in [keybinds]; game-mode submap binds left out"""
+    if WM:
+        return [(*b, group_of(b[2])) for b in wmconf.binds(WM, lines)]
     span = section(lines, "keybinds")
     if not span:
         return []
@@ -134,6 +147,11 @@ def binds(lines):
     return out
 
 
+# binds that got another action: "spawn foot" until 0.1.9 (another terminal can be picked), saltator's own
+# overview until 0.1.11 (Umbriel's now)
+RENAMED = {"spawn foot": "spawn saltator term", "spawn saltator overview": "overview-toggle"}
+
+
 def load_journal():
     try:
         j = json.load(open(JOURNAL))
@@ -142,6 +160,13 @@ def load_journal():
     j.setdefault("rebind", {})    # "ORIG\tACTION" -> new key ("" = unbound)
     j.setdefault("custom", [])    # [{"key", "cmd"}]
     j.setdefault("input", {})     # "mouse.sensitivity" -> value
+    for k in list(j["rebind"]):
+        orig, act = k.split("\t", 1)
+        if act in RENAMED:
+            j["rebind"].setdefault(f"{orig}\t{RENAMED[act]}", j["rebind"][k])
+            del j["rebind"][k]
+    # a custom key that is the default now
+    j["custom"] = [c for c in j["custom"] if not (norm(c["key"]) == "mod+tab" and c["cmd"] == "saltator overview")]
     return j
 
 
@@ -163,6 +188,8 @@ def write(path, lines):
 
 
 def set_key(lines, i, new):
+    if WM:
+        return wmconf.set_key(WM, lines, i, new)
     m = KEYLINE.match(lines[i])
     indent, _, _, eq, val = m.groups()
     lines[i] = f'{indent}# "{m.group(3)}"{eq}{val}' if not new else f'{indent}"{new}"{eq}{val}'
@@ -204,7 +231,7 @@ def move(lines, keys, action, new, force):
 
 def add_custom(lines, key, cmd, force):
     span = section(lines, "keybinds")
-    if not span:
+    if not span and not WM:
         return "no [keybinds] in the config"
     clash = taken(lines, key)
     if clash and not force:
@@ -213,6 +240,8 @@ def add_custom(lines, key, cmd, force):
         set_key(lines, b[0], "")
     if any(b[1] == key and b[2] == f"spawn {cmd}" and not b[3] for b in binds(lines)):
         return None
+    if WM:
+        return wmconf.add_line(WM, lines, key, cmd)
     end = span[1]
     while end > span[0] and not lines[end - 1].strip():
         end -= 1
@@ -247,12 +276,26 @@ def set_input(lines, path, value):
 
 
 def configs():
+    if WM:
+        return wmconf.key_files(WM)
     return [p for p in FILES if os.path.exists(p)]
 
 
 def each(fn):
-    """run fn(lines) on every Umbriel config; the first error (from config.toml) wins"""
-    err = None
+    """run fn(lines) on every config; the first error (from the live one) wins"""
+    err, main = None, (configs() or FILES)[0]
+    if WM:
+        if not configs():
+            return f"no shortcuts of saltator's in your {wmconf.NAMES[WM]} config"
+        new = {}
+        for p in configs():
+            lines = read(p)
+            e = fn(lines)
+            if e and p == main:
+                return None if e == "missing" else e
+            if not e:
+                new[p] = "\n".join(lines)
+        return wmconf.change(WM, new) or None
     for p in configs():
         lines = read(p)
         e = fn(lines)
@@ -267,26 +310,22 @@ def each(fn):
     return None if err == "missing" else err
 
 
-def cmd_list():
-    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
-        return {"compositor": "hyprland"}
-    if os.environ.get("NIRI_SOCKET"):
-        return {"compositor": "niri"}
-    if os.environ.get("SWAYSOCK"):
-        return {"compositor": "sway"}
-    if not os.path.exists(FILES[0]):
+def cmd_list(j):
+    files = configs()
+    if not WM and not os.path.exists(FILES[0]):
         return {"compositor": "none"}
-    lines = read(FILES[0])
-    j = load_journal()
+    lines = read(files[0]) if files else []
     back = {(v, k.split("\t", 1)[1]): k.split("\t", 1)[0] for k, v in j["rebind"].items()}
     customs = {(c["key"], "spawn " + c["cmd"]) for c in j["custom"]}
     out = []
     for i, key, act, off, grp in binds(lines):
+        if WM and re.match(r"mode game$|hl\.dsp\.submap", act):
+            continue      # the way out of game mode has its own line: these two only move together, by hand
         orig = back.get(("" if off else key, act), key)
-        out.append({"key": "" if off else key, "orig": orig, "action": act, "label": label(act),
+        out.append({"key": "" if off else key, "orig": orig, "action": act, "label": label(act) if act.startswith("spawn ") or not WM else wmconf.say(act)[1],
                     "group": "custom" if (key, act) in customs else grp, "custom": (key, act) in customs})
     try:
-        conf = tomllib.loads("\n".join(lines))
+        conf = {"input": wmconf.inputs(WM, j["input"])} if WM else tomllib.loads("\n".join(lines))
     except tomllib.TOMLDecodeError:
         conf = {}
     inp = conf.get("input", {})
@@ -295,18 +334,33 @@ def cmd_list():
         names = re.findall(r"^N: Name=\"(.*)\"$", open("/proc/bus/input/devices").read(), re.M)
     except OSError:
         names = []
-    return {"compositor": "umbriel", "binds": out, "touchpad": any("touchpad" in x.lower() for x in names),
+    return {"compositor": WM or "umbriel", "binds": out, "touchpad": any("touchpad" in x.lower() for x in names),
             "input": {s: inp.get(s, {}) for s in ("mouse", "touchpad", "keyboard")}}
 
 
+def journal_of(root, wm):
+    """the part of keys.json one compositor's changes are in"""
+    if not wm:
+        return root
+    j = root.setdefault("wm", {}).setdefault(wm, {})
+    for k, v in (("rebind", {}), ("custom", []), ("input", {})):
+        j.setdefault(k, v)
+    return j
+
+
 def main():
+    global WM
     a = sys.argv[1:]
     force = "--force" in a
     a = [x for x in a if x != "--force"]
     if not a or a[0] == "list":
-        print(json.dumps(cmd_list()))
+        WM = None if wmconf.compositor() == "umbriel" else wmconf.compositor()
+        print(json.dumps(cmd_list(journal_of(load_journal(), WM))))
         return
-    j = load_journal()
+    root = load_journal()
+    if a[0] not in ("adopt", "apply"):
+        WM = None if wmconf.compositor() == "umbriel" else wmconf.compositor()
+    j = journal_of(root, WM)
     err = None
     if a[0] == "bind":
         orig, action, new = a[1], a[2], a[3]
@@ -337,26 +391,32 @@ def main():
             j["custom"] = [c for c in j["custom"] if c["key"] != key]
     elif a[0] == "input":
         path, value = a[1], json.loads(a[2])
-        err = each(lambda lines: set_input(lines, path, value))
+        if WM:
+            err = wmconf.bad_input(path, value) or wmconf.save_settings(WM, {**j, "input": {**j["input"], path: value}})
+        else:
+            err = each(lambda lines: set_input(lines, path, value))
         if not err:
             j["input"][path] = value
     elif a[0] == "adopt":
         # the fresh config (config.saltator.toml) against the one it replaces: a key that now runs something
         # else becomes a custom shortcut, a bind switched off there stays off, an action on another key moves
-        fresh, old = binds(read(FILES[1])), binds(read(a[1]))
+        fresh = binds(read(FILES[1]))
+        old = [(norm(b[1]), b[1], RENAMED.get(b[2], b[2]), b[3]) for b in binds(read(a[1]))]
         on = {(norm(b[1]), b[2]) for b in fresh if not b[3]}
-        for _, key, act, off, _ in old:
-            if act == "spawn foot":
-                act = "spawn saltator term"     # what the terminal key runs since 0.1.9 (foot until another is picked)
-            if (norm(key), act) in on and not off:
+        had = {(n, act) for n, _, act, off in old if not off}
+        for n, key, act, off in old:
+            if (n, act) in (had if off else on):
                 continue
             now = [b for b in fresh if b[2] == act and not b[3]]
             if off:
                 # switched off in the old config: unbind it here too (only if it's still on under that key)
-                if any(norm(b[1]) == norm(key) for b in now):
-                    j["rebind"][f"{now[0][1]}\t{act}"] = ""
+                for b in now:
+                    if norm(b[1]) == n:
+                        j["rebind"][f"{b[1]}\t{act}"] = ""
             elif now and not act.startswith("spawn "):
-                j["rebind"].setdefault(f"{now[0][1]}\t{act}", key)
+                # an action may have two keys: move the one the old config didn't have
+                b = next((b for b in now if (norm(b[1]), act) not in had), now[0])
+                j["rebind"].setdefault(f"{b[1]}\t{act}", key)
             elif act.startswith("spawn ") and not any(c["key"] == key for c in j["custom"]):
                 j["custom"].append({"key": key, "cmd": act[len("spawn "):]})
         save_journal(j)
@@ -367,15 +427,18 @@ def main():
             for k, new in j["rebind"].items():
                 orig, action = k.split("\t", 1)
                 if not any(b[1] == new and b[2] == action and not b[3] for b in binds(lines)):
-                    if move(lines, [orig], action, new, True) == "missing" and action == "spawn foot":
-                        move(lines, [orig], "spawn saltator term", new, True)   # what it's called since 0.1.9
+                    move(lines, [orig], action, new, True)
             for c in j["custom"]:
                 add_custom(lines, c["key"], c["cmd"], True)
-            for path, value in j["input"].items():
+            for path, value in ({} if WM else j["input"]).items():      # the others: saltator-settings, by syscfg.py below
                 set_input(lines, path, value)
             return None
         each(replay)
-        # the monitors set in settings > Monitors
+        for WM in root.get("wm", {}):
+            j = journal_of(root, WM)
+            if configs():
+                each(replay)
+        # the monitors set in settings > Monitors (and the mouse and keyboard of the others)
         subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "syscfg.py"), "apply"])
         return
     else:
@@ -383,7 +446,7 @@ def main():
     if err:
         print(json.dumps({"error": err}))
         sys.exit(1)
-    save_journal(j)
+    save_journal(root)
     print(json.dumps({"ok": True}))
 
 

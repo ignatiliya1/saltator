@@ -27,7 +27,7 @@ or round if you prefer, set in [Cozette](https://github.com/the-moonwitch/Cozett
   app uses the mic, camera or shares the screen). Several shapes; top, bottom or either side;
   drag widgets around in settings.
 - **Dock**: any screen edge, drag to reorder, zoom, window previews, badges (Settings → Dock).
-- **Overview** (`Super+Tab`, Umbriel): every workspace with pictures of its windows.
+- **Overview** (`Super+Tab`): every workspace with its windows. Umbriel's and niri's own; on Hyprland and sway saltator brings one that looks like Umbriel's.
 - **Control panel** (`Super+S`): sound with a volume for each app, screen brightness (DDC/CI), night light, Wi-Fi,
   Bluetooth, tools, power.
 - **Launcher** (`Super+R`): apps with categories, calculator (`=`), commands (`>`), clipboard (`/`),
@@ -55,7 +55,7 @@ or round if you prefer, set in [Cozette](https://github.com/the-moonwitch/Cozett
   install run `saltator battery-access` once.
 - **Settings** (`Super+,`): change any keybind by pressing the new keys (KDE-style, conflicts are caught),
   add your own shortcuts, and set pointer speed, acceleration, scrolling, key repeat and layouts.
-  Umbriel only; your changes survive saltator updates. Also monitors, fonts, default apps and autostart.
+  On every compositor; your changes survive saltator updates. Also monitors, fonts, default apps and autostart.
 - **Game mode** (`Super+Shift+G`, or by itself when a game starts): every key goes to the game except media keys.
 - **What's new**: a window after each update (`saltator news` opens it again).
 - **Languages**: English and Russian (Settings → About → Language, or automatically from `$LANG`).
@@ -102,7 +102,7 @@ or round if you prefer, set in [Cozette](https://github.com/the-moonwitch/Cozett
 You also need:
 
 - **Wayland** with [Umbriel](https://github.com/noctalia-dev/umbriel), **Hyprland 0.57+** (the Lua config), [niri](https://github.com/YaLTeR/niri) or [sway](https://swaywm.org).
-  Umbriel is the main one: only there can settings rebind keys, and only there do the screen effects (upside down, filters) turn apps too.
+  Umbriel is the main one: only there do the screen effects (upside down, filters) turn apps too.
   niri has no game mode, since it has no key modes
 - **logind**: lock on suspend, reboot / power off. systemd on Arch and Fedora, elogind on Void (the installer enables it)
 - on Arch, **an AUR helper** (`yay` or `paru`) for a few extras (animated wallpapers, night light, lyrics)

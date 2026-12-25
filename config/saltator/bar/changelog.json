@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.1.11",
+    "date": "2026-12-25",
+    "groups": [
+      { "en": "New", "ru": "Новое", "items": [
+        { "en": "Settings > Monitors, Mouse & keyboard and Keybinds work on Hyprland, niri and sway too", "ru": "Настройки > Мониторы, Мышь и клавиатура и Клавиши работают и на Hyprland, niri и sway" },
+        { "en": "Overview on Hyprland and sway (Super+Tab), in the look of Umbriel's", "ru": "Обзор столов на Hyprland и sway (Super+Tab), в стиле обзора Umbriel" }
+      ] },
+      { "en": "Better", "ru": "Лучше", "items": [
+        { "en": "On Umbriel and niri, Super+Tab opens the compositor's own overview", "ru": "На Umbriel и niri Super+Tab открывает собственный обзор композитора" }
+      ] }
+    ]
+  },
+  {
     "version": "0.1.10",
     "date": "2026-12-24",
     "groups": [

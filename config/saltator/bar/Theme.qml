@@ -664,7 +664,6 @@ Singleton {
     property string welcomeOutput: ""
     property bool newsOpen: false      // what's new after an update (News.qml)
     property string newsOutput: ""
-    property int overviewStep: 0       // Mod+Tab while the overview is open
     // new monitor settings being tried (MonitorAsk.qml asks): seconds left to answer
     property int monLeft: 0
     function monAnswer(what) {      // "keep" or "revert"

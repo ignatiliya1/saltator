@@ -4,7 +4,7 @@
   syscfg.py list                        JSON: everything the pages show
   syscfg.py try JSON                    monitors: apply [{name, enabled, mode, position, scale, transform, vrr}] live
                                         for 15 s; a guard process puts the old setup back unless `keep` comes
-  syscfg.py keep | revert               ... save it to the Umbriel config / go back now
+  syscfg.py keep | revert               ... save it to the config / go back now
   syscfg.py autostart on|off|remove ID  ~/.config/autostart (ID = file name)
   syscfg.py autostart add APPID | cmd NAME COMMAND
   syscfg.py default KIND APPID          default app (browser, files, terminal, images, ...)
@@ -24,6 +24,10 @@ import shutil
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.dont_write_bytecode = True
+import wmconf
 
 HOME = os.path.expanduser("~")
 CONF = os.environ.get("XDG_CONFIG_HOME") or f"{HOME}/.config"
@@ -112,7 +116,7 @@ def settings():
         return {}
 
 
-# ---- monitors (Umbriel)
+# ---- monitors (Umbriel; the others: wmconf.py)
 def outputs():
     try:
         return json.loads(run("umbriel", "outputs", "--json").stdout)
@@ -132,6 +136,8 @@ def hz(mhz):
 
 
 def monitors():
+    if compositor() != "umbriel":
+        return wmconf.monitors(compositor())
     out = []
     for o in outputs():
         conf = out_conf(o["name"]) or out_conf(json.dumps(o.get("config_name") or o["name"]))
@@ -169,6 +175,8 @@ def toml(v):
 
 def live(setup):
     """monitors on first, off last: there's always one on"""
+    if compositor() != "umbriel":
+        return wmconf.live(compositor(), setup)
     err = ""
     for name, t in sorted(setup.items(), key=lambda kv: not kv[1]["enabled"]):
         r = run("umbriel", "config", "set", f"output.{name}", "{" + ", ".join(f"{k} = {toml(v)}" for k, v in t.items()) + "}")
@@ -178,6 +186,8 @@ def live(setup):
 
 
 def forget(names):
+    if compositor() != "umbriel":
+        return
     for n in names:
         run("umbriel", "config", "unset", f"output.{n}")
 
@@ -277,6 +287,14 @@ def keep():
     if not t:
         return "too late: it already went back"
     os.unlink(TRIAL)
+    c = compositor()
+    if c != "umbriel":
+        j = journal().get("wm", {}).get(c, {})
+        j["output"] = {**j.get("output", {}), **t["new"]}
+        err = wmconf.save_settings(c, j)
+        if not err:
+            journal(lambda whole: whole.setdefault("wm", {}).update({c: j}))
+        return err
     save_outputs(t["new"], t["ids"])
     journal(lambda j: j.update(output={"setup": {**j.get("output", {}).get("setup", {}), **t["new"]},
                                        "ids": {**j.get("output", {}).get("ids", {}), **t["ids"]}}))
@@ -655,8 +673,7 @@ def set_cursor(name, size):
 
 
 def compositor():
-    e = os.environ
-    return "hyprland" if e.get("HYPRLAND_INSTANCE_SIGNATURE") else "niri" if e.get("NIRI_SOCKET") else "sway" if e.get("SWAYSOCK") else "umbriel"
+    return wmconf.compositor()
 
 
 def main():
@@ -665,7 +682,7 @@ def main():
     if a == ["list"]:
         c = compositor()
         t = trial()
-        print(json.dumps({"compositor": c, "monitors": monitors() if c == "umbriel" else [], "trial": bool(t), "autostart": autostart(),
+        print(json.dumps({"compositor": c, "monitors": monitors(), "trial": bool(t), "autostart": autostart(),
                           "defaults": default_apps(apps()), "look": look()}))
         return
     if a[:1] == ["guard"]:
@@ -680,6 +697,9 @@ def main():
             save_outputs(o["setup"], o["ids"])
         if "corners" in journal():
             save_corners(journal()["corners"])
+        for c, j in journal().get("wm", {}).items():
+            if j.get("output") or j.get("input"):
+                wmconf.save_settings(c, j)
         return
     if a[:1] == ["run-cmd"]:
         cmd = desktop(auto_file(a[1])).get("X-Saltator-Command")

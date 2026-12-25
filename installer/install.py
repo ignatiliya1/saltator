@@ -1235,10 +1235,6 @@ def install_compositors(app):
             note("Umbriel: ~/.config/umbriel/config.toml")
         else:
             note("Umbriel: kept your config.toml; saltator's is config.saltator.toml (autostart `saltator session`)")
-        # keybinds / mouse / keyboard changed in saltator's settings survive the fresh config
-        if os.path.exists(f"{CONF}/saltator/keys.json"):
-            sh(["python3", "-I", f"{CONF}/saltator/binds.py", "apply"])
-            note("your keybind and mouse changes from settings are back")
     for c in ("niri", "sway"):
         if c in comps:
             install_simple_comp(c, replace)
@@ -1262,6 +1258,10 @@ def install_compositors(app):
         else:
             copy_tree(f"{REPO}/config/hypr", f"{CONF}/saltator/hypr-example")
             note("Hyprland: kept your config; saltator's is in ~/.config/saltator/hypr-example", B)
+    # keybinds / mouse / keyboard / monitors changed in saltator's settings survive the fresh configs
+    if os.path.exists(f"{CONF}/saltator/keys.json"):
+        sh(["python3", "-I", f"{CONF}/saltator/binds.py", "apply"])
+        note("your keybind and mouse changes from settings are back")
 
 
 # niri / sway: main config, its saltator copy, the user's own part; and how a monitor is set in it
@@ -1356,8 +1356,8 @@ def remove_simple_comp(c, keep_settings):
         note(f"{COMP_NAME[c]}: your old {main} is back")
     elif os.path.exists(f"{d}/{main}") and "saltator session" in open(f"{d}/{main}").read():
         os.remove(f"{d}/{main}")
-    colors = "saltator-colors.kdl" if c == "niri" else "saltator-colors"
-    for f in (mine, colors):
+    end = ".kdl" if c == "niri" else ""
+    for f in (mine, "saltator-colors" + end, "saltator-settings" + end):
         if os.path.exists(f"{d}/{f}"):
             os.remove(f"{d}/{f}")
 

@@ -45,7 +45,7 @@ for_window [app_id="^saltator-"] floating enable
 floating_modifier $mod normal
 
 # Apps
-bindsym --no-repeat $mod+q exec foot
+bindsym --no-repeat $mod+q exec saltator term
 bindsym --no-repeat $mod+a exec saltator cava
 bindsym --no-repeat $mod+Alt+a exec saltator cava blocks
 bindsym --no-repeat $mod+Ctrl+a exec saltator cava bands
@@ -56,6 +56,8 @@ bindsym --no-repeat $mod+v exec saltator clip
 bindsym --no-repeat $mod+n exec saltator notifs
 bindsym --no-repeat $mod+b exec xdg-open https://
 bindsym --no-repeat $mod+e exec saltator files
+bindsym --no-repeat $mod+Tab exec saltator overview
+bindsym --no-repeat $mod+BackSpace exec saltator overview
 bindsym --no-repeat $mod+c kill
 bindsym --no-repeat $mod+Alt+f fullscreen toggle
 bindsym --no-repeat $mod+f fullscreen toggle

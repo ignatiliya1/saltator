@@ -51,6 +51,8 @@ hl.bind(M .. "M", run("saltator lyrics"))
 hl.bind(M .. "SHIFT + M", run("saltator music"))
 
 -- ---- windows
+hl.bind(M .. "Tab", run("saltator overview"))
+hl.bind(M .. "BackSpace", run("saltator overview"))
 hl.bind(M .. "C", hl.dsp.window.close())
 hl.bind(M .. "ALT + F", hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" }))
 hl.bind(M .. "F", hl.dsp.window.fullscreen({ action = "toggle" }))

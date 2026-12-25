@@ -1,7 +1,7 @@
-// every workspace of every monitor with live pictures of its windows (Mod+Tab, `saltator overview`; Umbriel).
-// click a window or a workspace to go there, drag a window onto another workspace, middle click closes it.
-// keys: arrows / Tab move, Enter goes, Delete closes the window, 1-9 = that workspace of this monitor, Esc leaves.
-// Mod held: every further Tab steps on, letting Mod go goes there
+// every workspace of this monitor with pictures of its windows, the way Umbriel's own overview looks (Mod+Tab,
+// `saltator overview`). Only on Hyprland and sway: Umbriel and niri have one.
+// click a window or a workspace to go there, drag a window onto another workspace, middle click or the red corner closes it.
+// keys: the number on a window goes to it; arrows / Tab move, Enter goes, Delete closes the window, Esc or Mod+Tab leaves
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -11,277 +11,332 @@ PanelWindow {
     id: ov
 
     required property var modelData
-    property var spaces: []     // `umbriel subscribe workspaces`
-    property var wins: []       // `umbriel subscribe windows`
+    property var spaces: []         // saltator-hypr / saltator-wm workspaces
+    property var wins: null         // ... windows; null until the first answer
+    property string helper: ""      // which of the two
+    readonly property bool mine: Theme.output === modelData.name    // this one has the keyboard
     screen: modelData
     anchors { top: true; bottom: true; left: true; right: true }
-    exclusionMode: ExclusionMode.Ignore
+    // the bar stays in view (a fullscreen window covers it, then so does this)
+    exclusionMode: spaces.some(s => s.active && s.output === modelData.name && (wins ?? []).some(w => w.workspace === s.id && w.fullscreen))
+        ? ExclusionMode.Ignore : ExclusionMode.Normal
     color: "transparent"
     WlrLayershell.namespace: "saltator-overview"
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+    WlrLayershell.keyboardFocus: mine ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
-    // ---- where everything goes: all monitors' workspaces, as big as fits
-    readonly property var groups: Quickshell.screens.slice().sort((a, b) => a.x - b.x || a.y - b.y)
-        .map(s => ({ scr: s, list: spaces.filter(w => w.output === s.name).sort((a, b) => a.index - b.index) })).filter(g => g.list.length)
-    readonly property int gap: 18
-    readonly property int head: 30      // monitor name
-    readonly property int foot: 22      // workspace name under its tile
-    readonly property var plan: {
-        const W = width - 120, H = height - 110;
-        if (W < 100 || H < 100) return { tiles: [], heads: [] };
-        const cols = (g, th) => Math.max(1, Math.floor((W + gap) / (th * g.scr.width / g.scr.height + gap)));
-        let th = 300;
-        for (; th > 60; th -= 6)
-            if (groups.reduce((a, g) => a + (groups.length > 1 ? head : 0) + Math.ceil(g.list.length / cols(g, th)) * (th + foot + gap), 0) <= H) break;
-        const tiles = [], heads = [];
-        let y = 0;
-        for (const g of groups) {
-            const k = th / g.scr.height, tw = g.scr.width * k, n = cols(g, th);
-            if (groups.length > 1) { heads.push({ name: g.scr.name, y: y }); y += head; }
-            g.list.forEach((ws, i) => {
-                const row = Math.floor(i / n), inRow = Math.min(n, g.list.length - row * n);
-                tiles.push({ id: ws.id, ws: ws, scr: g.scr, k: k, w: Math.round(tw), h: Math.round(th),
-                    x: Math.round((width - inRow * tw - (inRow - 1) * gap) / 2 + (i % n) * (tw + gap)), y: Math.round(y + row * (th + foot + gap)) });
-            });
-            y += Math.ceil(g.list.length / n) * (th + foot + gap);
-        }
-        const top = Math.max(40, Math.round((height - 40 - y) / 2));
-        for (const t of tiles) t.y += top;
-        for (const h of heads) h.y += top;
-        return { tiles: tiles, heads: heads };
+    // ---- a strip of workspaces at half size, the selected one in the middle
+    readonly property real k: 0.5
+    readonly property int tw: Math.round(modelData.width * k)
+    readonly property int th: Math.round(modelData.height * k)
+    readonly property int gap: Math.round(modelData.height * 0.05)
+    // the workspaces of a monitor, and a free one after them (sway's numbers count across monitors)
+    function spacesOf(name) {
+        const list = spaces.filter(w => w.output === name).sort((a, b) => a.index - b.index), end = list[list.length - 1];
+        const next = Theme.compositor === "sway" ? Math.max(0, ...spaces.map(w => w.index)) + 1 : (end?.index ?? 0) + 1;
+        return end?.occupied && next <= 10 ? list.concat([{ id: "new", output: name, index: next, active: false }]) : list;
     }
-    readonly property var tileBy: { const m = {}; for (const t of plan.tiles) m[t.id] = t; return m; }
-    // windows: { id, x, y, w, h } on this screen
-    readonly property var pics: {
-        const out = [];
-        for (const w of wins) {
-            const t = tileBy[w.workspace];
-            if (!t || !(w.w > 0 && w.h > 0) || w.minimized) continue;
-            out.push({ id: w.id, win: w, tile: t, x: t.x + (w.x - t.scr.x) * t.k, y: t.y + (w.y - t.scr.y) * t.k, w: w.w * t.k, h: w.h * t.k });
-        }
-        return out.sort((a, b) => a.win.floating - b.win.floating || a.win.fullscreen - b.win.fullscreen);
+    readonly property var list: spacesOf(modelData.name)
+    // windows in reading order, over all monitors: their place here is the number they show
+    readonly property var order: {
+        const at = {};
+        spaces.forEach(w => at[w.id] = w);
+        const left = {};
+        for (const s of Quickshell.screens) left[s.name] = s.x * 10000 + s.y;
+        return (wins ?? []).filter(w => at[w.workspace] && w.w > 0 && w.h > 0)
+            .sort((a, b) => left[a.output] - left[b.output] || at[a.workspace].index - at[b.workspace].index || a.x - b.x || a.y - b.y || (a.ref < b.ref ? -1 : 1));
     }
+    readonly property var pics: order.map((w, i) => ({ id: w.id, win: w, n: i + 1, row: list.findIndex(s => s.id === w.workspace),
+            x: (w.x - modelData.x) * k, y: (w.y - modelData.y) * k, w: w.w * k, h: w.h * k }))
+        .filter(p => p.row >= 0 && p.win.output === modelData.name)
     readonly property var picBy: { const m = {}; for (const p of pics) m[p.id] = p; return m; }
+    // stacking: floating ones over tiled ones, the active one last
+    readonly property var stack: pics.slice().sort((a, b) => a.win.floating - b.win.floating || a.win.fullscreen - b.win.fullscreen || a.win.active - b.win.active).map(p => p.id)
 
-    // ---- pictures: like the dock's previews, in memory, gone when this closes
-    readonly property string dir: Quickshell.env("XDG_RUNTIME_DIR") + "/saltator-overview"
+    // ---- pictures: in memory, gone when this closes
+    readonly property string dir: Quickshell.env("XDG_RUNTIME_DIR") + "/saltator-overview/" + modelData.name
     property var shots: ({})
-    property bool shot: false
+    property var asked: ({})
     function shoot() {
-        if (shot || !pics.length) return;
-        shot = true;
-        grab.command = ["sh", "-c", 'd=$1; shift; mkdir -p -m 700 "$d" || exit 1; i=0; while [ $# -gt 1 ]; do '
-            + '(timeout 2 grim -l 1 -s "$2" -T "$1" "$d/$1.png" 2>/dev/null && echo "$1") & shift 2; i=$((i+1)); [ $((i % 6)) = 0 ] && wait; done; wait', "sh", dir]
-            .concat(pics.reduce((l, p) => l.concat([p.id, Math.min(1, p.tile.k * 1.25).toFixed(3)]), []));
+        // again when a window changed its size
+        const want = pics.filter(p => asked[p.id] !== p.w + "x" + p.h && /^[0-9a-zA-Z]+$/.test(p.id));
+        if (grab.running || !want.length) return;
+        // it was just resized: let the app draw itself at the new size first
+        if (!settle.done && want.some(p => asked[p.id])) { settle.restart(); return; }
+        settle.done = false;
+        for (const p of want) asked[p.id] = p.w + "x" + p.h;
+        grab.command = ["sh", "-c", 'd=$1; s=$2; shift 2; mkdir -p -m 700 "$d" || exit 1; i=0; for w; do '
+            + '(timeout 2 grim -l 1 -s "$s" -T "$w" "$d/$w.png" 2>/dev/null && echo "$w") & i=$((i+1)); [ $((i % 6)) = 0 ] && wait; done; wait', "sh", dir, String(k)]
+            .concat(want.map(p => p.id));
         grab.running = true;
     }
-    Process { id: grab; stdout: SplitParser { onRead: id => ov.shots = Object.assign({}, ov.shots, { [id]: true }) } }
+    Timer { id: settle; property bool done: false; interval: 300; onTriggered: { done = true; ov.shoot(); } }
+    Process {
+        id: grab
+        stdout: SplitParser { onRead: id => ov.shots = Object.assign({}, ov.shots, { [id]: (ov.shots[id] ?? 0) + 1 }) }
+        onExited: ov.shoot()
+    }
     onPicsChanged: Qt.callLater(ov.shoot)
     Component.onDestruction: Quickshell.execDetached(["rm", "-rf", "--", dir])
 
-    // ---- selection: a window, or an empty workspace
+    // the wallpaper, blurred once (no GPU here to do it live)
+    readonly property string wall: Theme.home + "/.local/state/saltator/wall.png"
+    readonly property string blurred: Theme.home + "/.cache/saltator/overview-bg.png"
+    property bool blurReady: false
+    Process {
+        running: true
+        command: ["sh", "-c", '[ "$2" -nt "$1" ] || { mkdir -p "${2%/*}" && t=$(mktemp "$2.XXXXXX") && magick "$1" -resize 480x -blur 0x9 "png:$t" && mv "$t" "$2"; }', "sh", ov.wall, ov.blurred]
+        onExited: code => ov.blurReady = code === 0
+    }
+
+    // ---- selection: a window, or a workspace without any
     readonly property var stops: {
         const out = [];
-        for (const t of plan.tiles) {
-            const mine = pics.filter(p => p.tile.id === t.id);
-            if (mine.length) for (const p of mine) out.push({ id: p.id, x: p.x + p.w / 2, y: p.y + p.h / 2, pic: p, tile: t });
-            else out.push({ id: t.id, x: t.x + t.w / 2, y: t.y + t.h / 2, pic: null, tile: t });
-        }
+        list.forEach((ws, i) => {
+            const here = pics.filter(p => p.row === i);
+            if (here.length) for (const p of here) out.push({ id: p.id, x: p.x + p.w / 2, y: p.y + p.h / 2 + i * (th + gap), pic: p, row: i, ws: ws });
+            else out.push({ id: "ws" + ws.id, x: tw / 2, y: th / 2 + i * (th + gap), pic: null, row: i, ws: ws });
+        });
         return out;
     }
     property string sel: ""
+    property int lastRow: 0
     readonly property var cur: stops.find(s => s.id === sel) ?? null
+    onCurChanged: if (cur) lastRow = cur.row
     function pickFirst() {
-        if (cur || !stops.length) return;
-        const f = spaces.find(w => w.focused);
-        sel = (stops.find(s => s.id === f?.focused_window) ?? stops.find(s => s.tile.id === f?.id) ?? stops[0]).id;
+        if (cur || !stops.length || !wins) return;
+        sel = (stops.find(s => s.row === lastRow && s.pic?.win.active) ?? stops.find(s => s.row === lastRow) ?? stops[stops.length - 1]).id;
     }
     onStopsChanged: Qt.callLater(ov.pickFirst)
+    Component.onCompleted: lastRow = Math.max(0, list.findIndex(w => w.active))
     function step(d) {
-        if (!stops.length) return;
-        // Tab goes through the windows, empty workspaces only if there is nothing else
-        const list = stops.some(s => s.pic) ? stops.filter(s => s.pic || s.id === sel) : stops;
-        sel = list[(list.findIndex(s => s.id === sel) + d + list.length) % list.length].id;
+        const among = stops.some(s => s.pic) ? stops.filter(s => s.pic || s.id === sel) : stops;
+        if (among.length) sel = among[(among.findIndex(s => s.id === sel) + d + among.length) % among.length].id;
     }
     function move(dx, dy) {
         if (!cur) return;
         let best = null, score = 1e9;
         for (const s of stops) {
             const along = (s.x - cur.x) * dx + (s.y - cur.y) * dy, off = Math.abs((s.x - cur.x) * dy) + Math.abs((s.y - cur.y) * dx);
-            if (along > 4 && along + off * 2 < score) { best = s; score = along + off * 2; }
+            if (along > 4 && (dy || s.row === cur.row) && along + off * 2 < score) { best = s; score = along + off * 2; }
         }
         if (best) sel = best.id;
     }
+    function row(d) { const r = Math.max(0, Math.min(list.length - 1, lastRow + d)), s = stops.find(x => x.row === r); if (s) sel = s.id; }
 
-    function close() { Theme.open = ""; }
-    function goWin(id) { Quickshell.execDetached(["umbriel", "msg", "window-focus", id]); close(); }
-    function goSpace(ws) { Quickshell.execDetached(["umbriel", "msg", "workspace-switch", "--index", String(ws.index), "--output", ws.output]); close(); }
-    function go() { if (cur) cur.pic ? goWin(cur.pic.id) : goSpace(cur.tile.ws); }
-    function shut(id) { Quickshell.execDetached(["umbriel", "msg", "window-close", id]); }
-    // Umbriel only moves the focused window: focus it, move it, then put the focus back where it was
-    function send(pic, ws) {
-        if (!pic || !ws || pic.win.workspace === ws.id) return;
-        const back = [], was = spaces.find(w => w.output === pic.win.output && w.active), foc = spaces.find(w => w.focused);
-        for (const w of [was, foc]) if (w && w.focused_window && w.focused_window !== pic.id && !back.includes(w.focused_window)) back.push(w.focused_window);
-        Quickshell.execDetached(["sh", "-c", 'umbriel msg window-focus "$1" && umbriel msg window-move-to-workspace-silent --index "$2" --output "$3"; shift 3; for w; do umbriel msg window-focus "$w"; done',
-            "sh", pic.id, String(ws.index), ws.output].concat(back));
+    function act(args) { Quickshell.execDetached([helper].concat(args.map(String))); }
+    // the keyboard has to be back with the compositor first, or it gives the old window the focus again
+    function leave(args) { const h = helper; Theme.open = ""; Quickshell.execDetached(["sh", "-c", 'sleep 0.05; exec "$@"', "sh", h].concat(args.map(String))); }
+    function goWin(w) { leave(["focus", w.ref]); }
+    function goSpace(ws) { leave(["space", ws.index, ws.output]); }
+    function go() { if (cur) cur.pic ? goWin(cur.pic.win) : goSpace(cur.ws); }
+
+    component Backdrop: Rectangle {
+        width: ov.modelData.width; height: ov.modelData.height
+        color: Theme.c.outer
+        Image {
+            anchors.fill: parent
+            source: ov.blurReady ? "file://" + ov.blurred + "?" + Theme.wallRev : ""
+            fillMode: Image.PreserveAspectCrop
+            smooth: true
+        }
+        Rectangle { anchors.fill: parent; color: Qt.alpha(Theme.c.outer, 0.38) }
+    }
+    // the same behind the bar
+    PanelWindow {
+        screen: ov.modelData
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        color: "transparent"
+        mask: Region {}
+        WlrLayershell.namespace: "saltator-overview-back"
+        WlrLayershell.layer: WlrLayer.Bottom
+        Backdrop {}
     }
 
-    // Mod+Tab again (Theme.overviewStep): on to the next window; then letting Mod go picks it
-    property bool stepped: false
-    Connections { target: Theme; function onOverviewStepChanged() { ov.stepped = true; ov.step(1); } }
-
-    Rectangle {
+    Item {
         id: back
         anchors.fill: parent
-        color: Qt.alpha(Theme.c.outer, 0.9)
+        clip: true
         focus: true
         Component.onCompleted: forceActiveFocus()
         Keys.onPressed: e => {
             e.accepted = true;
-            if (e.key === Qt.Key_Escape) ov.close();
+            if (e.key === Qt.Key_Escape) Theme.open = "";
             else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) ov.go();
             else if (e.key === Qt.Key_Left) ov.move(-1, 0);
             else if (e.key === Qt.Key_Right) ov.move(1, 0);
             else if (e.key === Qt.Key_Up) ov.move(0, -1);
             else if (e.key === Qt.Key_Down) ov.move(0, 1);
+            else if (e.key === Qt.Key_PageUp) ov.row(-1);
+            else if (e.key === Qt.Key_PageDown) ov.row(1);
             else if (e.key === Qt.Key_Backtab) ov.step(-1);
             else if (e.key === Qt.Key_Tab) ov.step(1);
-            else if (e.key === Qt.Key_Delete) { if (ov.cur?.pic) ov.shut(ov.cur.pic.id); }
-            else if (e.key >= Qt.Key_1 && e.key <= Qt.Key_9) {
-                const ws = ov.spaces.find(w => w.output === ov.modelData.name && w.index === e.key - Qt.Key_0);
-                if (ws) ov.goSpace(ws);
-            } else e.accepted = false;
-        }
-        Keys.onReleased: e => { if (ov.stepped && [Qt.Key_Meta, Qt.Key_Super_L, Qt.Key_Super_R, Qt.Key_Alt].includes(e.key)) ov.go(); }
-        MouseArea { anchors.fill: parent; onClicked: ov.close() }
-
-        Repeater {
-            model: ov.plan.heads
-            GradText {
-                required property var modelData
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: modelData.y + 4
-                raw: modelData.name; tr: false
-                font.family: Theme.font; font.pixelSize: 13; font.letterSpacing: 2; color: Theme.c.mid
-            }
+            else if (e.key === Qt.Key_Delete) { if (ov.cur?.pic) ov.act(["close", ov.cur.pic.win.ref]); }
+            else if (e.key >= Qt.Key_1 && e.key <= Qt.Key_9) { const w = ov.order[e.key - Qt.Key_1]; if (w) ov.goWin(w); }
+            else e.accepted = false;
         }
 
-        // ---- workspaces
-        Repeater {
-            model: ScriptModel { values: ov.plan.tiles.map(t => t.id) }
-            Item {
-                id: tile
-                required property string modelData
-                readonly property var t: ov.tileBy[modelData] ?? ({ ws: {}, x: 0, y: 0, w: 1, h: 1 })
-                readonly property bool target: held.pic !== null && held.over === modelData && held.pic.win.workspace !== modelData
-                readonly property bool here: ov.cur?.tile.id === modelData
-                x: t.x; y: t.y; width: t.w; height: t.h
-                Rectangle {
-                    anchors.fill: parent
-                    color: Theme.c.bg
-                    clip: true
+        Backdrop {
+            x: Theme.settings.bar_position === "left" ? parent.width - width : 0
+            y: Theme.settings.bar_position === "top" ? parent.height - height : 0
+        }
+        MouseArea {
+            property int turned: 0
+            anchors.fill: parent
+            onClicked: Theme.open = ""
+            onWheel: e => { turned += e.angleDelta.y; if (Math.abs(turned) >= 120) { ov.row(turned > 0 ? -1 : 1); turned = 0; } }
+        }
+
+        Item {
+            id: strip
+            x: Math.round((back.width - ov.tw) / 2)
+            y: Math.round((back.height - ov.th) / 2 - ov.lastRow * (ov.th + ov.gap))
+            width: ov.tw
+            property bool moving: false
+            Behavior on y { enabled: strip.moving; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+            // in place at once when it opens, gliding after that
+            Timer { interval: 150; running: true; onTriggered: strip.moving = true }
+
+            // ---- workspaces
+            Repeater {
+                model: ScriptModel { values: ov.list.map(w => String(w.id)) }
+                Item {
+                    id: tile
+                    required property string modelData
+                    required property int index
+                    readonly property var ws: ov.list[index] ?? ({})
+                    y: index * (ov.th + ov.gap)
+                    width: ov.tw; height: ov.th
                     Image {
                         anchors.fill: parent
-                        source: "file://" + Theme.home + "/.local/state/saltator/wall.png?" + Theme.wallRev
-                        sourceSize.width: 480
+                        source: "file://" + ov.wall + "?" + Theme.wallRev
+                        sourceSize.width: ov.tw
                         fillMode: Image.PreserveAspectCrop
                         asynchronous: true
-                        opacity: 0.45
                     }
-                }
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: -2
-                    color: "transparent"
-                    border.width: 2
-                    border.color: tile.target || tileArea.containsMouse || tile.here ? Theme.c.bright : tile.t.ws.active ? Theme.c.fg : Theme.c.mid
-                }
-                GradText {
-                    y: parent.height + 6
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    raw: String(tile.t.ws.name ?? ""); tr: false
-                    font.family: Theme.font; font.pixelSize: 13; font.bold: !!tile.t.ws.active
-                    color: tile.t.ws.active ? Theme.c.bright : Theme.c.dim
-                }
-                MouseArea {
-                    id: tileArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: ov.goSpace(tile.t.ws)
+                    Rectangle {
+                        anchors.fill: parent
+                        color: "transparent"
+                        readonly property bool target: held.pic !== null && held.over === tile.index && held.pic.row !== tile.index
+                        visible: target || tileArea.containsMouse || ov.sel === "ws" + tile.modelData
+                        border.width: 2
+                        border.color: target ? Theme.c.bright : Theme.c.fg
+                    }
+                    MouseArea {
+                        id: tileArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: ov.goSpace(tile.ws)
+                    }
                 }
             }
-        }
 
-        // ---- windows
-        Repeater {
-            model: ScriptModel { values: ov.pics.map(p => p.id) }
-            Rectangle {
-                id: pic
-                required property string modelData
-                readonly property var p: ov.picBy[modelData] ?? ({ win: {}, x: 0, y: 0, w: 1, h: 1, tile: null })
-                readonly property bool sel: ov.sel === modelData
-                readonly property bool dragged: held.pic?.id === modelData
-                x: Math.round(p.x + (dragged ? held.dx : 0)); y: Math.round(p.y + (dragged ? held.dy : 0))
-                width: Math.max(8, Math.round(p.w)); height: Math.max(8, Math.round(p.h))
-                z: dragged ? 5 : 1
-                opacity: dragged ? 0.8 : 1
-                color: Theme.c.bg_alt
-                Image {
-                    anchors.fill: parent
-                    source: ov.shots[pic.modelData] ? "file://" + ov.dir + "/" + pic.modelData + ".png" : ""
-                    cache: false
-                    asynchronous: true
-                    smooth: true
-                }
+            // ---- windows
+            Repeater {
+                model: ScriptModel { values: ov.stack }
                 Rectangle {
-                    anchors.fill: parent
-                    color: "transparent"
-                    border.width: pic.sel ? 3 : 1
-                    border.color: pic.sel ? Theme.c.bright : Theme.c.mid
-                }
-                // app / title along the bottom
-                Rectangle {
-                    visible: pic.sel || area.containsMouse
-                    anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 3 }
-                    height: Math.min(22, parent.height - 6)
+                    id: pic
+                    required property string modelData
+                    required property int index
+                    readonly property var p: ov.picBy[modelData] ?? ({ win: {}, x: 0, y: 0, w: 1, h: 1, row: 0, n: 0 })
+                    readonly property bool sel: ov.sel === modelData
+                    readonly property bool dragged: held.pic?.id === modelData
+                    x: Math.round(p.x + (dragged ? held.dx : 0))
+                    y: Math.round(p.y + p.row * (ov.th + ov.gap) + (dragged ? held.dy : 0))
+                    width: Math.max(8, Math.round(p.w)); height: Math.max(8, Math.round(p.h))
+                    z: dragged ? 1000 : index
+                    opacity: dragged ? 0.8 : 1
                     color: Theme.c.bg
-                    GradText {
-                        x: 6
-                        width: parent.width - 12
-                        anchors.verticalCenter: parent.verticalCenter
-                        elide: Text.ElideRight
-                        raw: pic.p.win.title || pic.p.win.app_id || ""; tr: false
-                        font.family: Theme.font; font.pixelSize: 13; color: Theme.c.bright
+                    Image {
+                        anchors.fill: parent
+                        source: ov.shots[pic.modelData] ? "file://" + ov.dir + "/" + pic.modelData + ".png?" + ov.shots[pic.modelData] : ""
+                        cache: false
+                        asynchronous: true
+                        smooth: true
                     }
-                }
-                MouseArea {
-                    id: area
-                    property point from
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    preventStealing: true
-                    acceptedButtons: Qt.LeftButton | Qt.MiddleButton
-                    cursorShape: pic.dragged ? Qt.ClosedHandCursor : Qt.PointingHandCursor
-                    onPressed: e => { from = mapToItem(back, e.x, e.y); ov.sel = pic.modelData; }
-                    onPositionChanged: e => {
-                        if (!(pressedButtons & Qt.LeftButton)) return;
-                        const q = mapToItem(back, e.x, e.y);
-                        if (!pic.dragged && Math.hypot(q.x - from.x, q.y - from.y) < 8) return;
-                        held.pic = pic.p;
-                        held.dx = q.x - from.x; held.dy = q.y - from.y;
-                        held.over = ov.plan.tiles.find(t => q.x >= t.x && q.x < t.x + t.w && q.y >= t.y && q.y < t.y + t.h)?.id ?? "";
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: -border.width
+                        color: "transparent"
+                        border.width: pic.sel ? 2 : 1
+                        border.color: pic.sel ? Theme.c.fg : Theme.c.mid
                     }
-                    onReleased: e => {
-                        if (held.pic) {
-                            ov.send(held.pic, ov.tileBy[held.over]?.ws);
-                            held.pic = null;
-                        } else if (e.button === Qt.MiddleButton) ov.shut(pic.modelData);
-                        else ov.goWin(pic.modelData);
+                    MouseArea {
+                        id: area
+                        property point from
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        preventStealing: true
+                        acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                        cursorShape: pic.dragged ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+                        onPressed: e => from = mapToItem(back, e.x, e.y)
+                        onPositionChanged: e => {
+                            if (!(pressedButtons & Qt.LeftButton)) return;
+                            const q = mapToItem(back, e.x, e.y);
+                            if (!pic.dragged && Math.hypot(q.x - from.x, q.y - from.y) < 8) return;
+                            held.pic = pic.p;
+                            held.dx = q.x - from.x; held.dy = q.y - from.y;
+                            const in_ = q.y - strip.y, r = Math.floor(in_ / (ov.th + ov.gap));
+                            held.over = q.x >= strip.x && q.x < strip.x + ov.tw && in_ - r * (ov.th + ov.gap) < ov.th ? r : -1;
+                        }
+                        onReleased: e => {
+                            if (held.pic) {
+                                const to = ov.list[held.over], from = held.pic;
+                                if (to && from.row !== held.over) {
+                                    if (ov.sel === from.id) ov.sel = "";     // the view stays here
+                                    ov.act(["send", from.win.ref, to.index, to.output]);
+                                }
+                                held.pic = null;
+                            } else if (e.button === Qt.MiddleButton) ov.act(["close", pic.p.win.ref]);
+                            else ov.goWin(pic.p.win);
+                        }
+                        onCanceled: held.pic = null
                     }
-                    onCanceled: held.pic = null
+                    // its number, the key that goes there
+                    Rectangle {
+                        visible: pic.p.n >= 1 && pic.p.n <= 9 && pic.width > 60 && pic.height > 50
+                        x: 7; y: 7
+                        width: 34; height: 34
+                        color: Qt.alpha(Theme.c.outer, 0.9)
+                        Text {
+                            anchors.centerIn: parent
+                            text: pic.p.n
+                            font.family: Theme.font; font.pixelSize: 26; font.bold: true
+                            color: Theme.c.fg
+                        }
+                    }
+                    // title along the bottom
+                    Rectangle {
+                        visible: pic.height > 50
+                        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 2 }
+                        width: Math.min(name.implicitWidth + 12, pic.width - 8); height: 20
+                        color: Qt.alpha(Theme.c.outer, 0.9)
+                        Text {
+                            id: name
+                            anchors.centerIn: parent
+                            width: Math.min(implicitWidth, pic.width - 20)
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                            text: pic.p.win.title || pic.p.win.app_id || ""
+                            font.family: Theme.font; font.pixelSize: 13
+                            color: Theme.c.fg
+                        }
+                    }
+                    // close
+                    Rectangle {
+                        anchors { right: parent.right; top: parent.top }
+                        width: 15; height: 15
+                        color: shutArea.containsMouse ? "#ff6b6b" : "#c8e05555"
+                        MouseArea {
+                            id: shutArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: ov.act(["close", pic.p.win.ref])
+                        }
+                    }
                 }
             }
         }
@@ -290,19 +345,7 @@ PanelWindow {
             property var pic: null
             property real dx: 0
             property real dy: 0
-            property string over: ""
-        }
-
-        Row {
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 16
-            spacing: 18
-            KeyHint { k: "←↑↓→"; label: Theme.tr("move") }
-            KeyHint { k: "enter"; label: Theme.tr("go there") }
-            KeyHint { k: "drag"; label: Theme.tr("to another workspace") }
-            KeyHint { k: "del"; label: Theme.tr("close window") }
-            KeyHint { k: "esc"; label: Theme.tr("leave") }
+            property int over: -1
         }
     }
 }

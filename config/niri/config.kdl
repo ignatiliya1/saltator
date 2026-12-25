@@ -93,7 +93,7 @@ layer-rule {
 
 binds {
     // Apps
-    Mod+Q repeat=false { spawn "foot"; }
+    Mod+Q repeat=false { spawn "saltator" "term"; }
     Mod+A repeat=false { spawn "saltator" "cava"; }
     Mod+Alt+A repeat=false { spawn "saltator" "cava" "blocks"; }
     Mod+Ctrl+A repeat=false { spawn "saltator" "cava" "bands"; }
