@@ -140,25 +140,22 @@ cd saltator
 
 </div>
 
-The installer walks through nine steps on the left (`↑↓`), you change each one with `←→`,
-and the last one, **go**, shows the whole plan before anything runs:
+The installer asks a few questions, one page at a time, with the mouse or the keyboard
+(`↑↓ ←→`, Enter for next). Nothing is changed until you press **install** on the last page:
 
-| step | |
+| page | |
 |---|---|
-| packages | what saltator needs for your choices, what's missing, what comes from the AUR |
-| compositor | Umbriel, Hyprland, niri, sway or all of them |
-| config | saltator's compositor config (yours is saved first) or keep yours |
-| login | the SDDM theme |
-| wallpapers | 6 generated pictures and/or 16 public-domain classics, see below |
-| font | Cozette, from its GitHub release |
-| cursor | Catppuccin Frappé cursors into `~/.local/share/icons`, recolored with the theme (or keep yours) |
-| terminal | foot + fish + starship configs, optionally fish as your login shell |
-| extras | visualizer, recording, OCR, QR, night light, brightness, lyrics, music player |
+| hello | English or Russian; reinstall and uninstall are here too once saltator is installed |
+| window manager | Umbriel, Hyprland, niri, sway or all of them, with saltator's config (yours is saved first) or your own |
+| wallpapers | 6 generated pictures, 16 public-domain classics, 3 photos of the coast, see below |
+| looks | the SDDM login screen, the Cozette font, Catppuccin cursors recolored with the theme, foot + fish + starship |
+| extras | visualizer, recording, OCR, QR, night light, lyrics, music player, and the packages that are missing |
+| ready | everything you picked |
 
 AUR packages (a few extras) need `yay` or `paru`. Before it changes anything, the
 installer makes a backup in `~/.local/share/saltator/backups/`. **Uninstall** puts your old
 configs back and keeps what's yours (settings, keybinds, achievements, wallpaper, monitors) in
-`~/.local/share/saltator`, so installing again later picks up where you left off. Without the TUI:
+`~/.local/share/saltator`, so installing again later picks up where you left off. Without the questions:
 `./install.sh --install` or `./install.sh --uninstall`.
 
 Then log in to the compositor you picked. saltator starts with it.

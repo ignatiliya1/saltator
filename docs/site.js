@@ -15,7 +15,7 @@ const RU = {
   "RUNS ON": "РАБОТАЕТ НА", "COMPOSITORS": "КОМПОЗИТОРЫ", "WHAT'S INSIDE": "ЧТО ВНУТРИ", "SCREENS": "ЭКРАНЫ", "INSTALL": "УСТАНОВКА",
   "one line": "одной строкой", "or from a clone": "или из клона",
   "The installer backs up your configs first. Uninstall puts them back.": "Установщик сначала сохраняет ваши конфиги. Удаление возвращает их обратно.",
-  "nine steps, then go": "девять шагов, потом go",
+  "a few questions, then install": "пара вопросов, и установка",
   "docs": "документация", "commands": "команды", "files": "файлы", "project": "проект", "issues": "issues",
   "MIT license": "лицензия MIT", "made with": "сделано на", "a desktop that jumps to your colors": "рабочий стол, который прыгает в ваши цвета",
   // distros / compositors
@@ -57,13 +57,12 @@ const RU = {
   "wallpaper picker with live duotone preview": "выбор обоев с живым двухцветным превью",
   "login screen (SDDM) in the same colors": "экран входа (SDDM) в тех же цветах",
   "the installer": "установщик",
-  "packages": "пакеты", "compositor": "композитор", "config": "конфиг", "login": "вход", "wallpapers": "обои",
-  "font": "шрифт", "cursor": "курсор", "terminal": "терминал", "extras": "дополнительно",
-  "what's missing for your choices": "чего не хватает для выбранного", "Umbriel, Hyprland or both": "Umbriel, Hyprland или оба",
-  "saltator's, yours is saved first": "от saltator, ваш сохраняется", "the SDDM theme": "тема SDDM",
-  "generated, classics, coast": "сгенерированные, классика, побережье", "Cozette": "Cozette",
-  "Catppuccin, recolored": "Catppuccin, перекрашенный", "foot + fish + starship": "foot + fish + starship",
+  "window manager": "оконный менеджер", "wallpapers": "обои", "looks": "внешний вид", "extras": "дополнения", "ready": "всё готово",
+  "any of them, or all. your config is saved first": "любой или все. ваш конфиг сначала сохраняется",
+  "generated, classics, coast": "сгенерированные, классика, побережье",
+  "login screen, font, cursor, terminal": "экран входа, шрифт, курсор, терминал",
   "visualizer, OCR, recording, music...": "визуализатор, OCR, запись, музыка...",
+  "check it all and press install": "проверьте всё и нажмите «установить»",
 };
 let lang = "en";
 const t = s => lang === "ru" ? (RU[s] ?? s) : s;
@@ -102,10 +101,9 @@ const shots = [
   ["desk.jpg", "THE DESKTOP"],
 ];
 const steps = [
-  ["packages", "what's missing for your choices"], ["compositor", "any of them, or all"],
-  ["config", "saltator's, yours is saved first"], ["login", "the SDDM theme"],
-  ["wallpapers", "generated, classics, coast"], ["font", "Cozette"], ["cursor", "Catppuccin, recolored"],
-  ["terminal", "foot + fish + starship"], ["extras", "visualizer, OCR, recording, music..."],
+  ["window manager", "any of them, or all. your config is saved first"],
+  ["wallpapers", "generated, classics, coast"], ["looks", "login screen, font, cursor, terminal"],
+  ["extras", "visualizer, OCR, recording, music..."], ["ready", "check it all and press install"],
 ];
 
 const $ = id => document.getElementById(id);

@@ -1,24 +1,21 @@
 #!/usr/bin/env python3
-"""saltator installer: a small full-screen TUI (stdlib only).
+"""saltator installer (stdlib only). guide.py draws the screen, this file has the choices and does the work.
 
   python3 installer/install.py              interactive
   python3 installer/install.py --install    no TUI, install with the defaults
   python3 installer/install.py --uninstall  no TUI, uninstall
-  add --ru or --en to pick the language (default: from $LANG; L switches it in the TUI)
+  add --ru or --en to pick the language (default: from $LANG; the guide asks too)
 """
 import os
 import pwd
 import re
-import select
 import shutil
 import signal
 import subprocess
 import sys
 import tarfile
 import tomllib
-import termios
 import time
-import tty
 import urllib.parse
 import urllib.request
 import json
@@ -31,6 +28,7 @@ try:
     _RU_PATTERNS = [(re.compile(a, re.S), b) for a, b in lang_ru.PATTERNS]
 except Exception:
     lang_ru = None
+import guide
 LANG = "ru" if lang_ru and "--en" not in sys.argv and ("--ru" in sys.argv or os.environ.get("LANG", "").startswith("ru")) else "en"
 
 
@@ -65,6 +63,13 @@ BRIGHT = (255, 240, 228)
 DIM = (128, 102, 86)
 FAINT = (74, 58, 48)
 WARN = (232, 128, 104)
+# installed already: the colors of your wallpaper
+try:
+    _c = {k: tuple(int(v[i:i + 2], 16) for i in (1, 3, 5)) for k, v in json.load(open(f"{CONF}/saltator/colors.json")).items()}
+    BG, ALT, FG, BRIGHT, DIM = (_c[k] for k in ("bg", "bg_alt", "fg", "bright", "dim"))
+    FAINT = tuple((a + b) // 2 for a, b in zip(ALT, DIM))
+except (OSError, ValueError, KeyError):
+    pass
 # names the action output uses
 A, B, TEXT, GREEN, RED = FG, BRIGHT, FG, BRIGHT, WARN
 
@@ -79,19 +84,10 @@ def bg(c):
 
 R = "\033[0m"
 BOLD = "\033[1m"
-ANSI = re.compile(r"\033\[[0-9;]*m")
-
-
-def vlen(s):
-    return len(ANSI.sub("", s))
 
 
 def mix(a, b, t):
     return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
-
-
-def pad(s, w):
-    return s + " " * max(0, w - vlen(s))
 
 
 def clip(s, w):
@@ -99,23 +95,9 @@ def clip(s, w):
     return s if len(s) <= w else s[: max(0, w - 1)] + "…"
 
 
-# ---------------------------------------------------------------- the bird mark
-# 12x8 pixels -> 12 columns x 4 rows of half blocks; # = ink, b = beak, = = branch
-MARK = [
-    "....###.....",
-    "..b#o###....",
-    "....######..",
-    ".....#######",
-    "......###..#",
-    "......|.|...",
-    "============",
-    "............",
-]
-
-
 # the saltator logo (docs/logo.png), pixel for pixel, except its black: a terminal background is close
 # to black (and foot with alpha draws 0,0,0 as the background), so black is drawn in FAINT, the frame's own
-# dark brown. needs LOGO_ROWS rows of sidebar, else the small MARK above is drawn
+# dark brown.
 LOGO_PAL = {'a': '000000', 'b': '031722', 'c': '212121', 'd': 'd74e3f', 'e': 'f88500', 'f': 'fdf8f7'}
 LOGO = [
     ".....aaaaaaaa......",
@@ -150,39 +132,6 @@ LOGO = [
     "...................",
 ]
 LOGO_PAL = {k: (FAINT if v == "000000" else tuple(int(v[i:i + 2], 16) for i in (0, 2, 4))) for k, v in LOGO_PAL.items()}
-LOGO_ROWS = len(LOGO) // 2
-
-
-def logo_lines():
-    return half_blocks(LOGO, LOGO_PAL)
-
-
-def half_blocks(grid, col):
-    out = []
-    for y in range(0, len(grid), 2):
-        line = ""
-        for t, b in zip(grid[y], grid[y + 1]):
-            ct, cb = col.get(t), col.get(b)
-            if ct is None and cb is None:
-                line += " "
-            elif cb is None:
-                line += fg(ct) + "▀" + R
-            elif ct is None:
-                line += fg(cb) + "▄" + R
-            elif ct == cb:
-                line += fg(ct) + "█" + R
-            else:
-                line += fg(ct) + bg(cb) + "▀" + R
-        out.append(line)
-    return out
-
-
-def mark_lines():
-    return half_blocks(MARK, {"#": FG, "b": BRIGHT, "o": BG, "|": DIM, "=": DIM})
-
-
-def spaced(s):
-    return " ".join(s)
 
 
 # ---------------------------------------------------------------- packages
@@ -421,8 +370,10 @@ def installed_version():
 
 # ---------------------------------------------------------------- state
 class Opt:
-    def __init__(self, key, label, choices, value=0, desc=()):
-        self.key, self.label, self.choices, self.value, self.desc = key, label, choices, value, desc
+    """a question; what each choice means is in guide.py"""
+
+    def __init__(self, key, choices, value=0):
+        self.key, self.choices, self.value = key, choices, value
 
 
 class App:
@@ -440,51 +391,15 @@ class App:
                                        else ours[0] if ours else found[0] if found else "umbriel")
         sddm_on = os.path.exists("/usr/lib/systemd/system/sddm.service") or shutil.which("sddm") is not None
         self.opts = [
-            Opt("packages", "packages", [], desc=(
-                "Everything saltator runs on, for the choices on the left.",
-                "Missing ones are installed with pacman; AUR ones with yay or paru.") if not NATIVE else (
-                "Everything saltator runs on, for the choices on the left.",
-                f"Missing ones are installed with {PM[DISTRO]['name']}; what the repos lack (*) is built",
-                "from source (Umbriel ~5 min into /usr/local, Rust tools into ~/.local).")),
-            Opt("compositor", "compositor", comps + ["all"], comp,
-                desc=("The window manager saltator sits on. Umbriel is the main target;",
-                      "Hyprland (0.57+, Lua config), niri and sway work too.") if not NATIVE else (
-                      "The window manager saltator sits on. Umbriel is the main target;",
-                      f"niri and sway work too. No Hyprland: it isn't in {DISTRO.capitalize()}'s official repos.")),
-            Opt("config", "config", ["saltator's", "keep mine"], 0, desc=(
-                "Use saltator's compositor config, or leave yours alone.",
-                "Yours is saved first and comes back on uninstall.")),
-            Opt("sddm", "login", ["install", "skip"], 0 if sddm_on else 1, desc=(
-                "An SDDM theme that follows your wallpaper and colors.",
-                "Needs sudo once; it updates itself after that.")),
-            Opt("walls", "wallpapers", ["all", "generated", "classics", "coast", "skip"], 0, desc=(
-                "generated: 6 original pictures made on your machine.",
-                "classics: 16 public-domain paintings and NASA photos (Hokusai,",
-                "Van Gogh, Friedrich, Earthrise, Webb...), downloaded from Wikimedia",
-                "Commons with a credits file.",
-                "coast: 3 photos of the Mediterranean shore by saltator's author.",
-                "All go to ~/Pictures/Wallpapers.")),
-            Opt("font", "font", ["install", "skip"], 0, desc=(
-                "Cozette, the bitmap-style font the whole shell is set in.",
-                "Downloaded from its GitHub release into ~/.local/share/fonts.")),
-            Opt("cursor", "cursor", ["catppuccin", "keep mine"], 0, desc=(
-                "Catppuccin's Frappé cursors (github.com/catppuccin/cursors): on every",
-                "theme change saltator picks the one nearest your colors. Downloaded",
-                "into ~/.local/share/icons; your cursor setting comes back on uninstall.")),
-            Opt("terminal", "terminal", ["fish + configs", "configs only", "keep mine"], 0, desc=(
-                "foot, fish and starship set up saltator's way, recolored with every",
-                "wallpaper: git and ls abbreviations, a two-line prompt, zoxide, eza.",
-                "fish + configs also makes fish your login shell (asks your password).",
-                "Your foot.ini and starship.toml are kept as *.pre-saltator and come back",
-                "on uninstall; your config.fish is never touched.")),
-            Opt("extras", "extras", ["include", "skip"], 0, desc=(
-                "Visualizer, recording, OCR, QR codes, night light, monitor",
-                "brightness, synced lyrics, a terminal music player and fastfetch",
-                "in saltator's colors (yours is kept as config.pre-saltator.jsonc).")),
+            Opt("compositor", comps + ["all"], comp),
+            Opt("config", ["saltator's", "keep mine"]),
+            Opt("sddm", ["install", "skip"], 0 if sddm_on else 1),
+            Opt("walls", ["all", "generated", "classics", "coast", "skip"]),
+            Opt("font", ["install", "skip"]),
+            Opt("cursor", ["catppuccin", "keep mine"]),
+            Opt("terminal", ["fish + configs", "configs only", "keep mine"]),
+            Opt("extras", ["include", "skip"]),
         ]
-        self.focus = 0          # sidebar row; len(opts) = the "go" row
-        self.button = 0
-        self.message = ""
 
     def refresh(self):
         self.installed, self.repo = pkg_sets()
@@ -532,204 +447,41 @@ class App:
     def missing(self):
         return [p[0] for p in self.wanted() if not self.have(p[0])]
 
-    def buttons(self):
-        return ["update" if self.inst_ver else "install", "reinstall", "uninstall", "exit"]
+    def plan(self):
+        """what the choices come to, for the last page"""
+        return [("packages", f"{len(self.wanted())} needed, {len(self.missing())} to install"),
+                ("compositor", ", ".join(self.comps()) + ("" if self.on("config") else ", your config kept")),
+                ("wallpapers", ["6 generated + 16 classics + 3 coast", "6 generated", "16 classics", "3 coast photos", "none"][self.opt("walls").value]),
+                ("login", "saltator theme" if self.on("sddm") else "unchanged"),
+                ("font", "cozette" if self.on("font") else "skipped"),
+                ("cursor", "catppuccin, follows the colors" if self.on("cursor") else "yours"),
+                ("terminal", ["foot + fish + starship, fish as shell", "foot + fish + starship configs",
+                              "yours"][self.opt("terminal").value]),
+                ("extras", "yes" if self.on("extras") else "no"),
+                ("system", self.info.get("OS", "?"))]
 
-    # ------------------------------------------------------------ drawing
-    def block(self, text, on, warn=False):
-        """the shell's Block: inverted when on, plain otherwise"""
-        if on:
-            return bg(WARN if warn else FG) + fg(BG) + BOLD + f" {text} " + R
-        return fg(WARN if warn else DIM) + f" {text} " + R
-
-    def sidebar(self, h, w):
-        rows = []
-        miss = self.missing()
-        for i, o in enumerate(self.opts):
-            if o.key == "packages":
-                state = "ok" if not miss else str(len(miss))
-            else:
-                state = {"saltator's": "ours", "keep mine": "mine", "generated": "gen", "classics": "art", "coast": "sea", "include": "yes",
-                         "install": "yes", "skip": "no", "fish + configs": "fish",
-                         "configs only": "configs"}.get(o.choices[o.value], o.choices[o.value])
-            rows.append((f"{i + 1:02d} {T(o.label)}", T(state), i))
-        rows.append(("", "", None))
-        rows.append((T("→  go"), "", len(self.opts)))
-        out = []
-        for name, state, idx in rows:
-            if idx is None:
-                out.append(" " * w)
-                continue
-            body = " " + name.ljust(w - 3 - len(state)) + state + " "
-            if idx == self.focus:
-                out.append(bg(FG) + fg(BG) + BOLD + pad(body[:w], w) + R)
-            else:
-                out.append(" " + fg(FG) + name.ljust(w - 3 - len(state)) + R + fg(DIM) + state + R + " ")
-        big = h >= len(out) + LOGO_ROWS + 2
-        mark, mw = (logo_lines(), len(LOGO[0])) if big else (mark_lines(), len(MARK[0]))
-        while len(out) < h - len(mark) - 1:
-            out.append(" " * w)
-        out = out[: h - len(mark) - 1]
-        out += [" " * ((w - mw) // 2) + m for m in mark] + [" " * w]
-        return out
-
-    def pane(self, w):
-        out = []
-        if self.focus < len(self.opts):
-            o = self.opts[self.focus]
-            out += [fg(BRIGHT) + BOLD + spaced(T(o.label).upper()) + R, ""]
-            out += [fg(DIM) + clip(d, w) + R for d in T("\n".join(o.desc)).split("\n")]
-            out.append("")
-            if o.key == "packages":
-                out += self.pkg_grid(w)
-            else:
-                out.append("".join(self.block(T(c), j == o.value) + " " for j, c in enumerate(o.choices)))
-                out += ["", fg(FAINT) + T("←→ change   ↑↓ step   enter next") + R]
-        else:
-            out += [fg(BRIGHT) + BOLD + spaced(T("READY")) + R, ""]
-            plan = [("packages", f"{len(self.wanted())} needed, {len(self.missing())} to install"),
-                    ("compositor", ", ".join(self.comps())
-                     + ("" if self.on("config") else ", your config kept")),
-                    ("login", "saltator theme" if self.on("sddm") else "unchanged"),
-                    ("wallpapers", ["6 generated + 16 classics + 3 coast", "6 generated", "16 classics", "3 coast photos", "none"][self.opt("walls").value]),
-                    ("font", "cozette" if self.on("font") else "skipped"),
-                    ("cursor", "catppuccin, follows the colors" if self.on("cursor") else "yours"),
-                    ("terminal", ["foot + fish + starship, fish as shell", "foot + fish + starship configs",
-                                  "yours"][self.opt("terminal").value]),
-                    ("extras", "yes" if self.on("extras") else "no")]
-            for k, v in plan:
-                out.append(fg(DIM) + T(k).ljust(12) + R + fg(FG) + T(v) + R)
-            out.append("")
-            out.append(fg(DIM) + T("system").ljust(12) + R + fg(FG) + clip(self.info.get("OS", "?"), w - 12) + R)
-            out.append(fg(DIM) + "".ljust(12) + R + fg(FG) + clip(self.info.get("CPU", "?"), w - 12) + R)
-            out.append(fg(DIM) + "".ljust(12) + R + fg(FG) + clip(self.info.get("GPU", "?"), w - 12) + R)
-            out.append(fg(DIM) + T("backups").ljust(12) + R + fg(FG) + "~/.local/share/saltator/backups" + R)
-            out.append("")
-            out.append("".join(self.block(T(b), j == self.button, warn=(b == "uninstall")) + " "
-                               for j, b in enumerate(self.buttons())))
-            out += ["", fg(FAINT) + T("←→ pick   enter run") + R]
-        return out
-
-    def pkg_grid(self, w):
-        pk = self.wanted()
-        have = sum(1 for p in pk if self.have(p[0]))
-        cells = 24
-        filled = round(cells * have / max(1, len(pk)))
-        out = [fg(FG) + "█" * filled + R + fg(FAINT) + "░" * (cells - filled) + R + fg(DIM) + T(f"  {have}/{len(pk)} installed") + R, ""]
-        colw = 22
-        ncol = max(1, w // colw)
-        nrow = -(-len(pk) // ncol)
-        for r in range(nrow):
-            line = ""
-            for c in range(ncol):
-                i = c * nrow + r
-                if i < len(pk):
-                    name = pk[i][0]
-                    ok = self.have(name)
-                    tag = "" if (pkg_name(name) or name) in self.repo else "*"
-                    line += (fg(DIM) + "· " if ok else fg(BRIGHT) + BOLD + "+ ") + clip(name + tag, colw - 3).ljust(colw - 2) + R
-            out.append(line)
-        out += ["", fg(FAINT) + ("+ поставить   * " if LANG == "ru" else "+ to install   * ")
-                + T("built / downloaded" if NATIVE else "from the AUR") + R]
-        return out
-
-    def render(self):
-        cols, rows = shutil.get_terminal_size((100, 40))
-        W = min(cols - 2, 96)
-        side = 24
-        pw = W - side - 5
-        pane = self.pane(pw)
-        H = max(len(pane) + 2, 22)
-        # room for the big logo under the options (top bar, borders and the hint take 5 rows)
-        if rows >= len(self.opts) + 3 + LOGO_ROWS + 1 + 5:
-            H = max(H, len(self.opts) + 3 + LOGO_ROWS + 1)
-        bar_l = bg(FG) + fg(BG) + BOLD + " saltator " + R + fg(FG) + f"  v{self.ver}" + R + fg(DIM) + "  " + T("installer") + R
-        state = T(("installed v" + self.inst_ver) if self.inst_ver else "not installed")
-        bar_r = fg(DIM) + self.url + "   " + R + fg(FG) + state + " " + R
-        top = bar_l + " " * max(1, W - vlen(bar_l) - vlen(bar_r)) + bar_r
-        lines = [top, fg(FAINT) + "┌" + "─" * side + "┬" + "─" * (W - side - 3) + "┐" + R]
-        sb = self.sidebar(H, side)
-        for i in range(H):
-            p = pane[i - 1] if 0 < i <= len(pane) else ""
-            lines.append(fg(FAINT) + "│" + R + pad(sb[i], side) + fg(FAINT) + "│ " + R + pad(p, pw) + fg(FAINT) + " │" + R)
-        lines.append(fg(FAINT) + "└" + "─" * side + "┴" + "─" * (W - side - 3) + "┘" + R)
-        hint = fg(DIM) + T("↑↓ step   ←→ change   tab go   L русский   q quit") + R
-        if self.message:
-            hint = fg(WARN) + self.message + R
-        lines.append(" " + hint)
-        left = max(0, (cols - W) // 2)
-        topn = max(0, (rows - len(lines)) // 2)
-        buf = "\033[H\033[2J" + "\n" * topn + "".join(" " * left + l + "\n" for l in lines)
-        sys.stdout.write(buf.rstrip("\n"))
-        sys.stdout.flush()
-
-    # ------------------------------------------------------------ keys
-    def key(self, k):
-        n = len(self.opts)
-        self.message = ""
-        if k in ("q", "й", "\x1b", "\x03"):
-            return "exit"
-        if k in ("L", "д", "Д") and lang_ru:   # (lowercase l is "right"; д is L on a Russian layout)
-            global LANG
-            LANG = "en" if LANG == "ru" else "ru"
-            return None
-        if k in ("UP", "k"):
-            self.focus = max(0, self.focus - 1)
-        elif k in ("DOWN", "j"):
-            self.focus = min(n, self.focus + 1)
-        elif k == "\t":
-            self.focus = n if self.focus < n else 0
-        elif k in ("LEFT", "RIGHT", "h", "l"):
-            d = -1 if k in ("LEFT", "h") else 1
-            if self.focus == n:
-                self.button = (self.button + d) % len(self.buttons())
-            else:
-                o = self.opts[self.focus]
-                if o.choices:
-                    o.value = (o.value + d) % len(o.choices)
-        elif k in ("\r", " "):
-            if self.focus == n:
-                return self.buttons()[self.button]
-            self.focus += 1
-        return None
-
-
-# ---------------------------------------------------------------- terminal
-def read_key(fd):
-    ch = os.read(fd, 1).decode(errors="ignore")
-    if ch != "\x1b":
-        return ch
-    if not select.select([fd], [], [], 0.03)[0]:
-        return "\x1b"
-    seq = os.read(fd, 8).decode(errors="ignore")
-    return {"[A": "UP", "[B": "DOWN", "[C": "RIGHT", "[D": "LEFT", "OA": "UP", "OB": "DOWN",
-            "OC": "RIGHT", "OD": "LEFT", "[Z": "\t"}.get(seq[:2], "")
-
-
-class Screen:
-    def __enter__(self):
-        self.fd = sys.stdin.fileno()
-        self.old = termios.tcgetattr(self.fd)
-        tty.setcbreak(self.fd)
-        attrs = termios.tcgetattr(self.fd)
-        attrs[3] &= ~termios.ISIG    # ctrl-c comes in as a key
-        termios.tcsetattr(self.fd, termios.TCSADRAIN, attrs)
-        sys.stdout.write("\033[?1049h\033[?25l")
-        sys.stdout.flush()
-        return self
-
-    def __exit__(self, *a):
-        termios.tcsetattr(self.fd, termios.TCSADRAIN, self.old)
-        sys.stdout.write("\033[?25h\033[?1049l")
-        sys.stdout.flush()
+    def steps(self):
+        """the headings do_install goes through, for the progress"""
+        return [s for s, on in (("Packages", True), ("Void", DISTRO == "void"), ("Terminal", self.opt("terminal").value in (0, 1)),
+                                ("Files", True), ("Compositor", True), ("Font", self.on("font")), ("Cursor", self.on("cursor")),
+                                ("Wallpapers", self.opt("walls").value != 4), ("Colors", True), ("Login screen", self.on("sddm")),
+                                ("Battery access", True)) if on]
 
 
 # ---------------------------------------------------------------- actions
+PROGRESS = None      # guide.Progress while the guide is what started this
+NOTES = []           # what was said since the last heading
+
+
 def say(msg, c=A):
+    NOTES.clear()
+    if PROGRESS:
+        PROGRESS.step(msg)
     print(fg(c) + BOLD + "==> " + R + fg(TEXT) + BOLD + T(msg) + R, flush=True)
 
 
 def note(msg, c=DIM):
+    NOTES.append(T(msg))
     print("    " + fg(c) + T(msg) + R, flush=True)
 
 
@@ -1732,6 +1484,7 @@ def do_install(app, clean=False):
         note("restarted the shell: it shows what's new")
     print()
     lost = [COMP_NAME[c] for c in app.comps() if not shutil.which(COMP_EXE[c])]
+    lost += [p[0] for p in app.wanted() if p[1] == "core" and not app.have(p[0])]      # cancelled, or no network
     if lost:
         # everything else is in place: running the installer again picks up where this stopped
         say(f"Not finished: {', '.join(lost)} isn't installed", RED)
@@ -1757,6 +1510,10 @@ def offer_reboot():
     if not confirm("Reboot now? Groups, services and the login session take effect after it"):
         note("ok, reboot when you're ready")
         return
+    reboot()
+
+
+def reboot():
     for cmd in (["loginctl", "reboot"], ["systemctl", "reboot"], ["sudo", "reboot"]):
         if shutil.which(cmd[0]) and sh(cmd, stderr=subprocess.DEVNULL):
             return
@@ -1868,52 +1625,18 @@ def confirm(question):
 
 
 def act(app, what):
-    print("\033[2J\033[H", end="")
-    print(bg(FG) + fg(BG) + BOLD + " saltator " + R + fg(DIM) + f"  {T(what)}" + R + "\n")
+    """run it under the guide's progress; (True, what it said last), or (None, []) if it didn't work out"""
+    global PROGRESS
+    ok = False
     try:
-        if what in ("install", "update"):
-            if do_install(app):
-                offer_reboot()
-        elif what == "reinstall":
-            if confirm("Reinstall: wipe ~/.config/saltator (settings.json is kept) and install again?"):
-                if do_install(app, clean=True):
-                    offer_reboot()
-        elif what == "uninstall":
-            if confirm("Remove saltator (configs, commands, login theme) and put your old configs back?"):
-                do_uninstall(app)
+        with guide.Progress(what, ["Uninstall"] if what == "uninstall" else app.steps()) as PROGRESS:
+            ok = do_uninstall(app) is None if what == "uninstall" else do_install(app, clean=what == "reinstall")
     except (SystemExit, Exception) as e:
         print(fg(RED) + f"\n    {e}" + R)
     except KeyboardInterrupt:
         print(fg(RED) + "\n    " + T("stopped") + R)
-    pause()
-
-
-def tui():
-    if not sys.stdin.isatty():
-        sys.exit("saltator installer: run it in a terminal")
-    app = App()
-    while True:
-        with Screen() as s:
-            redraw = True
-            signal.signal(signal.SIGWINCH, lambda *_: None)
-            while True:
-                if redraw:
-                    app.render()
-                r, _, _ = select.select([s.fd], [], [], 0.5)
-                if not r:
-                    redraw = False
-                    # resize: SIGWINCH interrupts select; just redraw on the next tick
-                    size = shutil.get_terminal_size()
-                    if getattr(app, "_size", None) != size:
-                        app._size, redraw = size, True
-                    continue
-                res = app.key(read_key(s.fd))
-                redraw = True
-                if res:
-                    break
-        if res == "exit":
-            return
-        act(app, res)
+    PROGRESS = None
+    return (True, list(NOTES)) if ok else (None, [])
 
 
 def main():
@@ -1931,7 +1654,7 @@ def main():
     elif "--help" in sys.argv or "-h" in sys.argv:
         print(__doc__)
     else:
-        tui()
+        guide.run(sys.modules[__name__])
 
 
 if __name__ == "__main__":

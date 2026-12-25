@@ -2,6 +2,70 @@
 install.py's T() looks things up here; anything missing stays English."""
 
 EXACT = {
+    # the guide
+    "Window manager": "Оконный менеджер",
+    "Looks": "Внешний вид",
+    "Extras": "Дополнения",
+    "Ready": "Всё готово",
+    "Done": "Готово",
+    "Removed": "Удалено",
+    "Reinstall?": "Переустановить?",
+    "Uninstall?": "Удалить?",
+    "Which one": "Какой",
+    "Its config": "Его конфиг",
+    "a few quick choices and your desktop is ready.": "пара быстрых вопросов, и рабочий стол готов.",
+    "let's go": "поехали",
+    "next": "дальше",
+    "back": "назад",
+    "quit": "выйти",
+    "close": "закрыть",
+    "later": "потом",
+    "reboot now": "перезагрузить",
+    "no, go back": "нет, назад",
+    "yes, reinstall": "да, переустановить",
+    "yes, uninstall": "да, удалить",
+    "↑↓ ←→ choose   enter next   backspace back": "↑↓ ←→ выбор   enter дальше   backspace назад",
+    "↑↓ ←→ choose   enter next   esc quit": "↑↓ ←→ выбор   enter дальше   esc выход",
+    "←→ pick   enter": "←→ выбор   enter",
+    "already on this computer: ": "уже есть на компьютере: ",
+    "nothing to download.": "скачивать нечего.",
+    "to install:": "будет установлено:",
+    "the colors of everything come from the wallpaper. any picture works.": "цвета всего берутся с обоев. подойдёт любая картинка.",
+    "your old files are saved first, in ~/.local/share/saltator/backups.": "ваши старые файлы сначала сохраняются в ~/.local/share/saltator/backups.",
+    "it may ask for your password to install packages.": "для установки пакетов может понадобиться пароль.",
+    "packages, fonts and wallpapers stay. a backup is in ~/.local/share/saltator/backups.": "пакеты, шрифты и обои остаются. копия лежит в ~/.local/share/saltator/backups.",
+    "This wipes ~/.config/saltator (your settings are kept) and installs it again.": "Папка ~/.config/saltator будет очищена (настройки сохранятся) и установлена заново.",
+    "This removes saltator (configs, commands, login theme) and puts your old configs back. Your settings are kept in case you return.": "saltator будет удалён (конфиги, команды, тема входа), ваши старые конфиги вернутся. Настройки сохранятся на случай, если вы вернётесь.",
+    "tiles windows by itself. saltator is made for this one first.": "сам раскладывает окна. saltator в первую очередь сделан для него.",
+    "tiles windows by itself. needs version 0.57 or newer.": "сам раскладывает окна. нужна версия 0.57 или новее.",
+    "windows stand side by side in an endless row that you scroll.": "окна стоят рядом в бесконечном ряду, который вы прокручиваете.",
+    "tiles windows, you decide where the screen splits.": "раскладывает окна, а где делить экран, решаете вы.",
+    "set up all of them and pick one on the login screen.": "настроить все и выбирать на экране входа.",
+    "saltator's config. yours is saved first and comes back when you uninstall.": "конфиг saltator. ваш сначала сохраняется и вернётся при удалении.",
+    "yours stays as it is, saltator's is put next to it.": "ваш остаётся как есть, конфиг saltator ляжет рядом.",
+    "all three packs.": "все три набора.",
+    "6 pictures, drawn on your computer.": "6 картинок, нарисованных на вашем компьютере.",
+    "16 paintings and NASA photos in the public domain, downloaded from Wikimedia Commons.": "16 картин и фото NASA в общественном достоянии, скачиваются с Wikimedia Commons.",
+    "3 photos of the Mediterranean shore by saltator's author.": "3 фото берега Средиземного моря от автора saltator.",
+    "no pictures. put your own into ~/Pictures/Wallpapers.": "без картинок. положите свои в ~/Pictures/Wallpapers.",
+    "a login screen (SDDM) in the colors of your wallpaper. asks for your password.": "экран входа (SDDM) в цветах ваших обоев. спросит пароль.",
+    "the login screen stays as it is.": "экран входа останется как есть.",
+    "Cozette, the pixel font saltator is drawn with.": "Cozette, пиксельный шрифт, которым нарисован saltator.",
+    "no new font.": "без нового шрифта.",
+    "Catppuccin cursors, always the one closest to your colors.": "курсоры Catppuccin, всегда ближайший к вашим цветам.",
+    "your cursor stays.": "ваш курсор останется.",
+    "foot, fish and starship in your colors, and fish becomes your shell. your own files are saved.": "foot, fish и starship в ваших цветах, fish станет вашей оболочкой. ваши файлы сохранятся.",
+    "foot, fish and starship in your colors. your shell stays.": "foot, fish и starship в ваших цветах. оболочка останется прежней.",
+    "your terminal and shell stay as they are.": "терминал и оболочка останутся как есть.",
+    "visualizer, screen recording, text and QR codes from screenshots, night light, lyrics, a music player.": "визуализатор, запись экрана, текст и QR-коды со скриншотов, ночной свет, тексты песен, музыкальный плеер.",
+    "only what saltator needs.": "только то, что нужно saltator.",
+    "open apps, search, calculate": "открыть приложения, поиск, калькулятор",
+    "see every workspace and window": "все столы и окна",
+    "close the window": "закрыть окно",
+    "sound, wifi, bluetooth, power": "звук, wi-fi, bluetooth, питание",
+    "settings": "настройки",
+    "change the wallpaper": "сменить обои",
+    "Pictures": "Картинки",
     # sidebar labels / steps
     "packages": "пакеты",
     "compositor": "композитор",
@@ -12,22 +76,11 @@ EXACT = {
     "cursor": "курсор",
     "terminal": "терминал",
     "extras": "доп.",
-    "→  go": "→  поехали",
-    "READY": "ГОТОВО К УСТАНОВКЕ",
-    # sidebar states
-    "ok": "ок",
-    "ours": "наш",
-    "mine": "мой",
-    "gen": "ген",
-    "art": "арт",
-    "yes": "да",
-    "no": "нет",
-    "both": "оба",
-    "all": "все",
+    # choices
     "all": "все",
     "coast": "побережье",
-    "sea": "море",
-    # choices
+    "yes": "да",
+    "no": "нет",
     "saltator's": "от saltator",
     "keep mine": "оставить мой",
     "install": "установить",
@@ -43,12 +96,6 @@ EXACT = {
     "update": "обновить",
     "reinstall": "переустановить",
     "uninstall": "удалить",
-    "exit": "выход",
-    # option descriptions (lines joined with \n; the Russian is wrapped by hand)
-    "Everything saltator runs on, for the choices on the left.\nMissing ones are installed with pacman; AUR ones with yay or paru.":
-        "Всё, на чём работает saltator, под выбор слева.\nНедостающее ставится через pacman, из AUR — через yay или paru.",
-    "The window manager saltator sits on. Umbriel is the main target;\nHyprland (0.57+, Lua config), niri and sway work too.":
-        "Оконный менеджер, на котором живёт saltator. Главный — Umbriel;\nHyprland (0.57+, Lua-конфиг), niri и sway тоже работают.",
     "your monitors / rules: ~/.config/umbriel/saltator-local.toml": "ваши мониторы / правила: ~/.config/umbriel/saltator-local.toml",
     "your settings and keybinds from before the uninstall are back": "ваши настройки и клавиши вернулись",
     "your settings, keybinds, achievements and wallpaper from before the uninstall are back":
@@ -56,33 +103,6 @@ EXACT = {
     "your settings, keybinds, achievements and wallpaper: ~/.local/share/saltator (installing again puts them back)":
         "ваши настройки, клавиши, достижения и обои: ~/.local/share/saltator (повторная установка их вернёт)",
     "Hyprland: kept your monitors.lua": "Hyprland: ваш monitors.lua оставлен",
-    "Use saltator's compositor config, or leave yours alone.\nYours is saved first and comes back on uninstall.":
-        "Взять конфиг композитора от saltator или не трогать ваш.\nВаш сначала сохраняется и вернётся при удалении.",
-    "An SDDM theme that follows your wallpaper and colors.\nNeeds sudo once; it updates itself after that.":
-        "Тема SDDM, которая следует за вашими обоями и цветами.\nНужен sudo один раз, дальше обновляется сама.",
-    "generated: 6 original pictures made on your machine.\nclassics: 16 public-domain paintings and NASA photos (Hokusai,\n"
-    "Van Gogh, Friedrich, Earthrise, Webb...), downloaded from Wikimedia\nCommons with a credits file.\n"
-    "coast: 3 photos of the Mediterranean shore by saltator's author.\nAll go to ~/Pictures/Wallpapers.":
-        "сгенерированные: 6 своих картинок, нарисованных на вашей машине.\nклассика: 16 картин и фото NASA в общественном достоянии (Хокусай,\n"
-        "Ван Гог, Фридрих, Earthrise, Уэбб...), скачиваются с Wikimedia\nCommons с файлом авторов.\n"
-        "побережье: 3 фото берега Средиземного моря от автора saltator.\nВсё ложится в ~/Pictures/Wallpapers.",
-    "Cozette, the bitmap-style font the whole shell is set in.\nDownloaded from its GitHub release into ~/.local/share/fonts.":
-        "Cozette — пиксельный шрифт, которым набрана вся оболочка.\nСкачивается из релиза на GitHub в ~/.local/share/fonts.",
-    "Catppuccin's Frappé cursors (github.com/catppuccin/cursors): on every\ntheme change saltator picks the one nearest your colors. Downloaded\n"
-    "into ~/.local/share/icons; your cursor setting comes back on uninstall.":
-        "Курсоры Catppuccin Frappé (github.com/catppuccin/cursors): при каждой\nсмене темы saltator берёт ближайший к вашим цветам. Скачиваются\n"
-        "в ~/.local/share/icons; ваш курсор вернётся при удалении.",
-    "foot, fish and starship set up saltator's way, recolored with every\nwallpaper: git and ls abbreviations, a two-line prompt, zoxide, eza.\n"
-    "fish + configs also makes fish your login shell (asks your password).\nYour foot.ini and starship.toml are kept as *.pre-saltator and come back\n"
-    "on uninstall; your config.fish is never touched.":
-        "foot, fish и starship в стиле saltator, перекрашиваются с каждыми\nобоями: сокращения для git и ls, двухстрочный промпт, zoxide, eza.\n"
-        "fish + конфиги ещё делает fish оболочкой входа (спросит пароль).\nВаши foot.ini и starship.toml сохранятся как *.pre-saltator и вернутся\n"
-        "при удалении; ваш config.fish не трогается.",
-    "Visualizer, recording, OCR, QR codes, night light, monitor\nbrightness, synced lyrics, a terminal music player and fastfetch\n"
-    "in saltator's colors (yours is kept as config.pre-saltator.jsonc).":
-        "Визуализатор, запись экрана, OCR, QR-коды, ночной свет, яркость\nмонитора, синхронные тексты песен, музыкальный плеер в терминале\n"
-        "и fastfetch в цветах saltator (ваш конфиг сохранится\nкак config.pre-saltator.jsonc).",
-    "The window manager saltator sits on.": "Оконный менеджер, на котором живёт saltator.",
     # plan / pane
     "saltator theme": "тема saltator",
     "unchanged": "без изменений",
@@ -99,13 +119,8 @@ EXACT = {
     "foot + fish + starship configs": "конфиги foot + fish + starship",
     "system": "система",
     "backups": "бэкапы",
-    "←→ change   ↑↓ step   enter next": "←→ менять   ↑↓ шаг   enter дальше",
-    "←→ pick   enter run": "←→ выбрать   enter запуск",
-    "↑↓ step   ←→ change   tab go   L русский   q quit": "↑↓ шаг   ←→ менять   tab к запуску   L english   q выход",
     "built / downloaded": "собирается / скачивается",
     "from the AUR": "из AUR",
-    "installer": "установщик",
-    "not installed": "не установлен",
     # running
     "Packages": "Пакеты",
     "everything is installed": "всё уже установлено",
@@ -177,17 +192,12 @@ EXACT = {
 }
 
 PATTERNS = [
-    (r"^installed v(.+)$", r"установлен v\1"),
+    (r"^version (\S+) is installed, this is (\S+)\.$", r"установлена версия \1, это \2."),
+    (r"^version (\S+) is installed\.$", r"установлена версия \1."),
+    (r"^(\d+) of (\d+) packages are here$", r"пакетов уже есть: \1 из \2"),
+    (r"^and (\d+) more$", r"и ещё \1"),
     (r"^(\d+) needed, (\d+) to install$", r"нужно \1, поставить \2"),
     (r"^(.+), your config kept$", r"\1, ваш конфиг оставлен"),
-    (r"^  (\d+)/(\d+) installed$", r"  установлено \1/\2"),
-    (r"^\+ to install   \* (.+)$", None),   # built in install.py from two parts
-    (r"^Everything saltator runs on, for the choices on the left\.\nMissing ones are installed with (\S+); what the repos lack \(\*\) is built\n"
-     r"from source \(Umbriel ~5 min into /usr/local, Rust tools into ~/\.local\)\.$",
-     "Всё, на чём работает saltator, под выбор слева.\nНедостающее ставится через \\1; чего нет в репозиториях (*), собирается\n"
-     "из исходников (Umbriel ~5 мин в /usr/local, Rust-утилиты в ~/.local)."),
-    (r"^The window manager saltator sits on\. Umbriel is the main target;\nniri and sway work too\. No Hyprland: it isn't in (\S+)'s official repos\.$",
-     "Оконный менеджер, на котором живёт saltator. Главный — Umbriel;\nniri и sway тоже работают. Hyprland нет: его нет в официальных репозиториях \\1."),
     (r"^kept your autostart: (.+)$", r"автозапуск оставлен: \1"),
     (r"^(niri|sway): your monitors moved to (.+)$", r"\1: ваши мониторы перенесены в \2"),
     (r"^(niri|sway): your (.+) is back$", r"\1: ваш \2 вернулся"),
