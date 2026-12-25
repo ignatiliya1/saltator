@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.1.11-hotfix",
+    "date": "2026-12-25",
+    "groups": [
+      { "en": "Fixed", "ru": "Исправлено", "items": [
+        { "en": "Updates skipped the niri config, and other compositors' configs next to it; uninstalling left it behind", "ru": "Обновления пропускали конфиг niri и конфиги других композиторов рядом с ним, а удаление его оставляло" },
+        { "en": "No sound on Void after logging out and back in", "ru": "Пропадал звук на Void после выхода и повторного входа" },
+        { "en": "The login screen on Void didn't start when the installer added it", "ru": "Экран входа на Void не запускался, если его ставил установщик" }
+      ] }
+    ]
+  },
+  {
     "version": "0.1.11",
     "date": "2026-12-25",
     "groups": [

@@ -14,9 +14,9 @@ Scope {
     readonly property string latest: log[0]?.version ?? ""
     readonly property string seenPath: Theme.home + "/.local/state/saltator/news_seen"
 
-    // is version a newer than b
+    // is version a newer than b; 0.1.11-hotfix comes after 0.1.11 and before 0.1.12
     function newer(a, b) {
-        const x = a.split(".").map(Number), y = b.split(".").map(Number);
+        const nums = v => v.split(/[.-]/).map(p => /^\d+$/.test(p) ? Number(p) : 1), x = nums(a), y = nums(b);
         for (let i = 0; i < Math.max(x.length, y.length); i++)
             if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
         return false;
@@ -83,7 +83,7 @@ Scope {
                     width: parent.width - 48
                     spacing: 6
                     GradText {
-                        raw: "saltator " + news.latest; tr: false
+                        raw: "saltator " + news.latest.replace("-", " ").toUpperCase(); tr: false
                         font.family: Theme.font; font.pixelSize: 26; color: Theme.c.bright
                     }
                     GradText {
@@ -115,7 +115,7 @@ Scope {
                                 spacing: 14
                                 GradText {
                                     visible: news.shown.length > 1
-                                    raw: ver.modelData.version; tr: false
+                                    raw: ver.modelData.version.replace("-", " ").toUpperCase(); tr: false
                                     font.family: Theme.font; font.pixelSize: 13; font.bold: true; color: Theme.c.bright
                                 }
                                 Repeater {

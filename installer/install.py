@@ -516,6 +516,9 @@ class App:
         if NATIVE:
             pk = [p for p in pk if pkg_name(p[0]) or p[0] in PROVIDES_CMD]
             pk += [(n, DISTRO, "session") for n in SESSION[DISTRO]]
+            if DISTRO == "void" and "sddm" in groups:
+                # sddm draws the login screen on X, and Void's package doesn't bring it
+                pk += [(n, DISTRO, "login screen") for n in ("xorg-server", "xf86-input-libinput", "xauth")]
             if "umbriel" in groups and not shutil.which("umbriel"):
                 pk += [(n, DISTRO, "to build Umbriel") for n in BUILD_DEPS[DISTRO]]
         return pk
@@ -1305,13 +1308,18 @@ def with_includes(path, seen=None):
     return "\n".join(out)
 
 
+def is_ours(text):
+    """a niri / sway config that starts saltator; niri puts quotes around each word"""
+    return re.search(r'saltator"?\s+"?session', text) is not None
+
+
 def saltator_configured(c):
     """does c's config come from saltator already?"""
     if c == "hyprland":
         return os.path.exists(f"{CONF}/hypr/.saltator")
     if c in SIMPLE_COMP:
         f = f"{CONF}/{c}/{SIMPLE_COMP[c][0]}"
-        return os.path.exists(f) and "saltator session" in open(f, errors="replace").read()
+        return os.path.exists(f) and is_ours(open(f, errors="replace").read())
     return False
 
 
@@ -1328,7 +1336,7 @@ def install_simple_comp(c, replace):
             shutil.copy2(f"{DATA}/{c}-{local}", f"{d}/{local}")
             note(f"{COMP_NAME[c]}: your ~/.config/{c}/{local} is back")
         else:
-            outs = top_level_blocks(with_includes(cur), "output") if old and "saltator session" not in old else []
+            outs = top_level_blocks(with_includes(cur), "output") if old and not is_ours(old) else []
             com = "//" if c == "niri" else "#"
             with open(f"{d}/{local}", "w") as f:
                 f.write(f"{com} yours: monitors, input, window rules. saltator's installer never overwrites this file;\n"
@@ -1338,7 +1346,7 @@ def install_simple_comp(c, replace):
     if not replace:
         note(f"{COMP_NAME[c]}: kept your {main}; saltator's is {mine} (autostart `saltator session`)", B)
         return
-    if old and "saltator session" not in old and not os.path.exists(f"{d}/{main}.pre-saltator"):
+    if old and not is_ours(old) and not os.path.exists(f"{d}/{main}.pre-saltator"):
         shutil.copy2(cur, f"{d}/{main}.pre-saltator")
         note(f"your {COMP_NAME[c]} config: ~/.config/{c}/{main}.pre-saltator")
     shutil.copy2(f"{d}/{mine}", cur)
@@ -1351,10 +1359,13 @@ def remove_simple_comp(c, keep_settings):
     if keep_settings and os.path.exists(f"{d}/{local}"):
         os.makedirs(DATA, exist_ok=True)
         shutil.copy2(f"{d}/{local}", f"{DATA}/{c}-{local}")
-    if os.path.exists(f"{d}/{main}.pre-saltator"):
+    pre = f"{d}/{main}.pre-saltator"
+    if os.path.exists(pre) and is_ours(open(pre, errors="replace").read()):
+        os.remove(pre)      # until 0.1.11 an update could save saltator's own niri config as yours
+    if os.path.exists(pre):
         shutil.move(f"{d}/{main}.pre-saltator", f"{d}/{main}")
         note(f"{COMP_NAME[c]}: your old {main} is back")
-    elif os.path.exists(f"{d}/{main}") and "saltator session" in open(f"{d}/{main}").read():
+    elif os.path.exists(f"{d}/{main}") and is_ours(open(f"{d}/{main}").read()):
         os.remove(f"{d}/{main}")
     end = ".kdl" if c == "niri" else ""
     for f in (mine, "saltator-colors" + end, "saltator-settings" + end):
